@@ -1,31 +1,55 @@
 //! Which program a copy of a remote text file is opened in.
 
-use std::{io, path::Path, process::Command};
+use std::{
+    io,
+    path::Path,
+    process::{Child, Command},
+};
 
-/// Opens a text file in the program the user has chosen for its type, if that
-/// is an editor, and in the system's text editor otherwise.
+/// Opening these shows or installs them, or runs what is in them.
+const NOT_EDITED: [&str; 11] = [
+    "command", "tool", "terminal", "html", "htm", "shtml", "xhtml", "xht", "mhtml", "svg",
+    "mobileconfig",
+];
+
+/// Opens a text file in the program the user has chosen for its type, unless
+/// that would run the file, and in the system's text editor otherwise.
 pub fn open_in_editor(path: &Path) -> io::Result<()> {
-    let mut opener = command(path).arg(path).spawn()?;
+    let mut opener = spawn(path)?;
     // Collects the exit status, which would linger otherwise.
     std::thread::spawn(move || opener.wait());
     Ok(())
 }
 
+fn is_edited(path: &Path) -> bool {
+    path.extension().is_none_or(|extension| {
+        !NOT_EDITED.iter().any(|other| extension.eq_ignore_ascii_case(other))
+    })
+}
+
 #[cfg(target_os = "macos")]
-fn command(path: &Path) -> Command {
+fn spawn(path: &Path) -> io::Result<Child> {
     let mut open = Command::new("/usr/bin/open");
     match macos::chosen_editor(path) {
         Some(app) => open.arg("-a").arg(app),
         None => open.arg("-t"),
     };
-    open
+    open.arg(path).spawn()
 }
 
-/// Never by its type: opening a script that way would run it.
-#[cfg(not(target_os = "macos"))]
-fn command(_: &Path) -> Command {
-    Command::new("notepad.exe")
+#[cfg(windows)]
+fn spawn(path: &Path) -> io::Result<Child> {
+    if let Some(app) = windows::chosen_program(path)
+        // It may be gone, or ask for administrator rights.
+        && let Ok(program) = Command::new(app).arg(path).spawn()
+    {
+        return Ok(program);
+    }
+    Command::new("notepad.exe").arg(path).spawn()
 }
+
+#[cfg(windows)]
+mod windows;
 
 #[cfg(target_os = "macos")]
 mod macos {
@@ -37,11 +61,6 @@ mod macos {
     use objc2_core_foundation::CFURL;
     use objc2_core_services::LSRolesMask;
 
-    /// Opening these runs, shows or installs them, whatever the program says of itself.
-    const NOT_EDITED: [&str; 11] = [
-        "command", "tool", "terminal", "html", "htm", "shtml", "xhtml", "xht", "mhtml", "svg",
-        "mobileconfig",
-    ];
     /// They run the scripts they are given.
     const TERMINALS: [&str; 7] = [
         "Terminal.app", "iTerm.app", "Ghostty.app", "Warp.app", "WezTerm.app", "kitty.app",
@@ -56,13 +75,10 @@ mod macos {
     }
 
     fn is_safe(path: &Path, app: &Path) -> bool {
-        let is_edited = path.extension().is_none_or(|extension| {
-            !NOT_EDITED.iter().any(|other| extension.eq_ignore_ascii_case(other))
-        });
         let is_terminal = app
             .file_name()
             .is_some_and(|name| TERMINALS.iter().any(|other| name.eq_ignore_ascii_case(other)));
-        is_edited && !is_terminal
+        super::is_edited(path) && !is_terminal
     }
 
     /// `NSWorkspace`, which replaces this call, cannot be asked for editors only.
