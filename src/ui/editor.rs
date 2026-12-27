@@ -24,12 +24,22 @@ use crate::{
     store::{Profile, new_id},
 };
 
+mod proxy;
+
+use proxy::{ProxyDraft, ProxyForm};
+
 /// What to do with the keychain entry once the profile is saved.
 #[derive(Debug, PartialEq, Eq)]
 pub enum SecretChange {
     Keep,
     Set(Secret),
     Forget,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct SecretChanges {
+    pub login: SecretChange,
+    pub proxy: SecretChange,
 }
 
 pub struct Editor {
@@ -43,6 +53,7 @@ pub struct Editor {
     secret: Entity<InputState>,
     key_file: Entity<InputState>,
     uses_key: bool,
+    proxy: ProxyForm,
     error: Option<&'static str>,
 }
 
@@ -72,7 +83,9 @@ impl Editor {
             if saved.is_some() { "留空则不改动；换主机或用户后需重新输入" } else { "留空则连接时再询问" };
         let secret = field("", secret_hint, window, cx);
         secret.update(cx, |input, cx| input.set_masked(true, window, cx));
+        let proxy = ProxyForm::new(saved.as_ref().and_then(|profile| profile.proxy.as_ref()), window, cx);
         Self {
+            proxy,
             name: field(text(|profile| profile.name.clone()), "可选，默认用主机名", window, cx),
             group: field(
                 saved.as_ref().map_or(group, |profile| profile.group.clone()),
@@ -102,7 +115,7 @@ impl Editor {
         }
     }
 
-    fn submit(&mut self, cx: &mut Context<Self>) -> Option<(Profile, SecretChange)> {
+    fn submit(&mut self, cx: &mut Context<Self>) -> Option<(Profile, SecretChanges)> {
         let read = |input: &Entity<InputState>| input.read(cx).value().trim().to_owned();
         let result = build(
             self.original.as_ref(),
@@ -115,6 +128,7 @@ impl Editor {
                 key_file: self.uses_key.then(|| read(&self.key_file)),
                 // Spaces at either end can be part of a password.
                 secret: self.secret.read(cx).value().to_string(),
+                proxy: self.proxy.draft(cx),
             },
         );
         self.error = result.as_ref().err().copied();
@@ -148,16 +162,21 @@ struct Draft {
     user: String,
     key_file: Option<String>,
     secret: String,
+    proxy: ProxyDraft,
 }
 
-fn build(original: Option<&Profile>, draft: Draft) -> Result<(Profile, SecretChange), &'static str> {
+fn parse_port(text: &str) -> Option<u16> {
+    text.parse().ok().filter(|port| *port != 0)
+}
+
+fn build(original: Option<&Profile>, draft: Draft) -> Result<(Profile, SecretChanges), &'static str> {
     if draft.host.is_empty() || draft.host.contains(char::is_whitespace) {
         return Err("请填写正确的主机地址");
     }
     if draft.user.is_empty() {
         return Err("请填写用户名");
     }
-    let port = draft.port.parse().ok().filter(|port| *port != 0).ok_or("端口应为 1–65535")?;
+    let port = parse_port(&draft.port).ok_or("端口应为 1–65535")?;
     let key_file = match draft.key_file {
         Some(path) if path.is_empty() => return Err("请选择私钥文件"),
         Some(path) => Some(match path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
@@ -166,6 +185,8 @@ fn build(original: Option<&Profile>, draft: Draft) -> Result<(Profile, SecretCha
         }),
         None => None,
     };
+    let saved_proxy = original.and_then(|profile| profile.proxy.as_ref());
+    let (proxy, proxy_secret) = proxy::build(saved_proxy, draft.proxy)?;
     let profile = Profile {
         id: original.map_or_else(new_id, |profile| profile.id.clone()),
         name: draft.name,
@@ -174,8 +195,9 @@ fn build(original: Option<&Profile>, draft: Draft) -> Result<(Profile, SecretCha
         port,
         user: draft.user,
         key_file,
+        proxy,
     };
-    let secret = if !draft.secret.is_empty() {
+    let login = if !draft.secret.is_empty() {
         SecretChange::Set(Secret::new(draft.secret))
     } else if original.is_some_and(|before| !same_login(before, &profile)) {
         // A saved password belongs to the old account. Sending it to another
@@ -184,7 +206,7 @@ fn build(original: Option<&Profile>, draft: Draft) -> Result<(Profile, SecretCha
     } else {
         SecretChange::Keep
     };
-    Ok((profile, secret))
+    Ok((profile, SecretChanges { login, proxy: proxy_secret }))
 }
 
 fn same_login(a: &Profile, b: &Profile) -> bool {
@@ -256,6 +278,7 @@ impl Render for Editor {
             .when(!suggestions.is_empty(), |form| {
                 form.child(h_flex().flex_wrap().gap_1().children(suggestions))
             })
+            .child(self.proxy.render(cx))
             .children(
                 self.error
                     .map(|error| div().text_sm().text_color(cx.theme().danger).child(error)),
@@ -270,7 +293,7 @@ pub fn open(
     groups: Vec<String>,
     window: &mut Window,
     cx: &mut App,
-    on_save: impl Fn(Profile, SecretChange, &mut Window, &mut App) + 'static,
+    on_save: impl Fn(Profile, SecretChanges, &mut Window, &mut App) + 'static,
 ) {
     let title = if original.is_some() { "编辑连接" } else { "新建连接" };
     let editor = cx.new(|cx| Editor::new(original, group, groups, window, cx));
@@ -285,10 +308,10 @@ pub fn open(
             let (editor, on_save) = (editor.clone(), on_save.clone());
             move |window: &mut Window, cx: &mut App| {
                 let submitted = editor.update(cx, |editor, cx| editor.submit(cx));
-                let Some((profile, secret)) = submitted else {
+                let Some((profile, secrets)) = submitted else {
                     return false;
                 };
-                on_save(profile, secret, window, cx);
+                on_save(profile, secrets, window, cx);
                 true
             }
         };
@@ -332,25 +355,26 @@ mod tests {
             user: "root".into(),
             key_file: None,
             secret: secret.into(),
+            proxy: ProxyDraft::default(),
         }
     }
 
     #[test]
     fn an_edit_keeps_the_saved_password_for_the_same_login() {
         let (saved, change) = build(None, draft("a", "pw")).unwrap();
-        assert_eq!(change, SecretChange::Set(Secret::new("pw")));
+        assert_eq!(change.login, SecretChange::Set(Secret::new("pw")));
         let renamed = Draft { name: "new name".into(), ..draft("a", "") };
         let (edited, change) = build(Some(&saved), renamed).unwrap();
         assert_eq!(edited.id, saved.id);
-        assert_eq!(change, SecretChange::Keep);
+        assert_eq!(change.login, SecretChange::Keep);
     }
 
     #[test]
     fn a_saved_password_never_follows_to_another_server() {
         let (saved, _) = build(None, draft("a", "pw")).unwrap();
-        assert_eq!(build(Some(&saved), draft("b", "")).unwrap().1, SecretChange::Forget);
+        assert_eq!(build(Some(&saved), draft("b", "")).unwrap().1.login, SecretChange::Forget);
         let other_user = Draft { user: "admin".into(), ..draft("a", "") };
-        assert_eq!(build(Some(&saved), other_user).unwrap().1, SecretChange::Forget);
+        assert_eq!(build(Some(&saved), other_user).unwrap().1.login, SecretChange::Forget);
     }
 
     #[test]

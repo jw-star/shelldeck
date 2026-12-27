@@ -22,15 +22,19 @@ use russh::{
 };
 use shelldeck::ssh::{
     AuthMethod, ConnectError, GridSize, Prompt, Session, ShellInput, ShellOutput, Target,
-    client::{Secret, connect},
+    client::{Secret, ServerAddress, connect},
     hostkeys::HostKeyStore,
     sftp::{FileError, RemotePath},
     probe::Update,
+    proxy::{Proxy, ProxyError, ProxyKind, ProxyServer},
     processes::{EndError, ProcessId, Signal},
     vitals::VitalsUpdate,
 };
 use tempfile::TempDir;
-use tokio::sync::watch;
+use tokio::{
+    io::{AsyncReadExt as _, AsyncWriteExt as _},
+    sync::watch,
+};
 
 const SIZE: GridSize = GridSize { columns: 80, rows: 24, cell_width: 8, cell_height: 18 };
 
@@ -121,6 +125,7 @@ impl Sshd {
             user: std::env::var("USER").unwrap(),
             auth: AuthMethod::KeyFile(self.dir.path().join(key)),
             secret: None,
+            proxy: None,
         }
     }
 
@@ -197,6 +202,79 @@ async fn the_host_key_is_confirmed_once_and_a_new_one_is_blocked() {
     assert_eq!(prompts, ["host key"]);
 }
 
+/// OpenSSH's own SOCKS5 proxy, on a connection to `sshd`.
+fn start_socks_proxy(sshd: &Sshd) -> (Child, u16) {
+    let port = free_port();
+    let child = Command::new("ssh")
+        .args(["-F", "/dev/null", "-N", "-q", "-o", "StrictHostKeyChecking=no"])
+        .args(["-o", "UserKnownHostsFile=/dev/null", "-o", "IdentitiesOnly=yes"])
+        .args(["-o", "BatchMode=yes", "-D", &format!("127.0.0.1:{port}")])
+        .args(["-p", &sshd.port.to_string(), "-i"])
+        .arg(sshd.dir.path().join("client"))
+        .arg("127.0.0.1")
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while TcpStream::connect(("127.0.0.1", port)).is_err() {
+        assert!(Instant::now() < deadline, "the proxy did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    (child, port)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_is_reached_through_a_socks_proxy() {
+    let sshd = Sshd::start();
+    let (mut proxy, port) = start_socks_proxy(&sshd);
+    let server =
+        ProxyServer { kind: ProxyKind::Socks5, host: "127.0.0.1".into(), port, user: None };
+    let target = |port| Target {
+        host: "localhost".into(),
+        port,
+        proxy: Some(Proxy { server: server.clone(), password: None }),
+        ..sshd.target("client")
+    };
+    let (session, prompts) = log_in(target(sshd.port), sshd.hosts(), Answers::trusting(&[])).await;
+    let (refused, _) = log_in(target(free_port()), sshd.hosts(), Answers::trusting(&[])).await;
+    proxy.kill().unwrap();
+    proxy.wait().unwrap();
+
+    assert_eq!(session.unwrap().address, ServerAddress::Name("localhost".into()));
+    assert_eq!(prompts, ["host key"], "the key is checked under the server's own name");
+    assert_eq!(sshd.hosts().known_keys("localhost", sshd.port).unwrap().len(), 1);
+    let refused = refused.err();
+    assert!(matches!(refused, Some(ConnectError::Proxy(ProxyError::Dropped))), "{refused:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proxy_that_gives_up_after_saying_yes_is_blamed() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        // The end of the request, so that closing does not reset the connection.
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            request.push(socket.read_u8().await.unwrap());
+        }
+        socket.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await.unwrap();
+    });
+    let dir = TempDir::new().unwrap();
+    let server = ProxyServer { kind: ProxyKind::Http, host: "127.0.0.1".into(), port, user: None };
+    let target = Target {
+        host: "server.invalid".into(),
+        port: 22,
+        user: "root".into(),
+        auth: AuthMethod::Password,
+        secret: None,
+        proxy: Some(Proxy { server, password: None }),
+    };
+    let hosts = HostKeyStore::new(dir.path().join("known_hosts"));
+    let error = log_in(target, hosts, Answers::trusting(&[])).await.0.err();
+    assert!(matches!(error, Some(ConnectError::Proxy(ProxyError::Dropped))), "{error:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_locked_key_asks_for_its_passphrase_until_it_opens() {
     let sshd = Sshd::start();
@@ -245,7 +323,7 @@ async fn a_server_without_ss_says_so_and_closes() {
 async fn processes_need_proc() {
     let sshd = Sshd::start();
     let session = sshd.session().await;
-    assert!(session.ip.is_loopback());
+    assert_eq!(session.address, ServerAddress::Ip([127, 0, 0, 1].into()));
     let mut updates = session.watch_processes().await.unwrap();
     let update = tokio::time::timeout(Duration::from_secs(20), updates.recv()).await.unwrap();
     assert!(matches!(update, Some(Update::Unsupported)), "{update:?}");
@@ -450,6 +528,7 @@ async fn password_login(
         user: "root".into(),
         auth: AuthMethod::Password,
         secret: saved.map(Secret::new),
+        proxy: None,
     };
     let hosts = HostKeyStore::new(dir.path().join("known_hosts"));
     log_in(target, hosts, Answers::trusting(secrets)).await

@@ -8,6 +8,7 @@ mod local_names;
 pub mod ports;
 pub mod probe;
 pub mod processes;
+pub mod proxy;
 pub mod sftp;
 pub mod shell;
 pub mod vitals;

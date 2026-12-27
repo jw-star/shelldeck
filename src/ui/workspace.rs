@@ -85,7 +85,7 @@ impl Workspace {
         let subscriptions = vec![
             cx.subscribe_in(&connections, window, |this, _, event, window, cx| match event {
                 ConnectionsEvent::Connect(profile) => this.open(
-                    profile.target(None),
+                    profile.target(),
                     Some(profile.clone()),
                     window,
                     cx,

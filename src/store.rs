@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     files,
-    ssh::{AuthMethod, Target, client::Secret},
+    ssh::{
+        AuthMethod, Target,
+        proxy::{Proxy, ProxyServer},
+    },
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,6 +29,8 @@ pub struct Profile {
     /// Private key to log in with; a password otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_file: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<ProxyServer>,
 }
 
 impl Profile {
@@ -33,7 +38,8 @@ impl Profile {
         if self.name.is_empty() { &self.host } else { &self.name }
     }
 
-    pub fn target(&self, secret: Option<Secret>) -> Target {
+    /// Without passwords; those come from the keychain.
+    pub fn target(&self) -> Target {
         Target {
             host: self.host.clone(),
             port: self.port,
@@ -42,7 +48,8 @@ impl Profile {
                 Some(path) => AuthMethod::KeyFile(path.clone()),
                 None => AuthMethod::Password,
             },
-            secret,
+            secret: None,
+            proxy: self.proxy.clone().map(|server| Proxy { server, password: None }),
         }
     }
 }
@@ -148,6 +155,7 @@ mod tests {
             port: 22,
             user: "root".into(),
             key_file: None,
+            proxy: None,
         }
     }
 
@@ -165,6 +173,27 @@ mod tests {
             let mode = fs::metadata(&store.path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    fn connections_saved_before_proxies_existed_still_load() {
+        let saved = r#"{"profiles":[{"id":"a","name":"","host":"h","port":22,"user":"u"}]}"#;
+        let book: Book = serde_json::from_str(saved).unwrap();
+        assert_eq!(book.profiles[0].proxy, None);
+    }
+
+    #[test]
+    fn a_proxy_is_saved_with_its_connection() {
+        let proxy = ProxyServer {
+            kind: crate::ssh::proxy::ProxyKind::Socks5,
+            host: "127.0.0.1".into(),
+            port: 7890,
+            user: Some("me".into()),
+        };
+        let profile = Profile { proxy: Some(proxy), ..profile("a", "") };
+        let text = serde_json::to_string(&profile).unwrap();
+        assert!(text.contains(r#""kind":"socks5""#), "{text}");
+        assert_eq!(serde_json::from_str::<Profile>(&text).unwrap(), profile);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! The left rail: what the server is doing right now.
 
-use std::{collections::VecDeque, net::IpAddr, time::Duration};
+use std::{collections::VecDeque, time::Duration};
 
 use gpui_kit::{
     App, Bounds, ClipboardItem, Context, Div, Entity, EventEmitter, FontWeight, Hsla, IntoElement, PathBuilder, Pixels, Render,
@@ -14,6 +14,7 @@ use gpui_kit::{
 use super::{caption, detail::Details, format, layout::Layout};
 use crate::ssh::{
     self, Session,
+    client::ServerAddress,
     vitals::{Disk, Process, Usage, Vitals, VitalsUpdate},
 };
 
@@ -79,9 +80,9 @@ pub enum VitalsEvent {
 
 pub struct VitalsView {
     layout: Entity<Layout>,
-    ip: Option<IpAddr>,
+    address: Option<ServerAddress>,
     /// Says so until the task ends.
-    ip_copied: Option<Task<()>>,
+    address_copied: Option<Task<()>>,
     state: State,
     /// No connection is feeding this view; numbers shown are old.
     stale: bool,
@@ -107,8 +108,8 @@ impl VitalsView {
         cx.observe(&layout, |_, _, cx| cx.notify()).detach();
         Self {
             layout,
-            ip: None,
-            ip_copied: None,
+            address: None,
+            address_copied: None,
             state: State::Waiting,
             stale: true,
             cpu: VecDeque::new(),
@@ -127,7 +128,7 @@ impl VitalsView {
     }
 
     pub fn attach(&mut self, session: Session, cx: &mut Context<Self>) {
-        self.ip = Some(session.ip);
+        self.address = Some(session.address.clone());
         self.state = State::Waiting;
         self.stale = false;
         self.watch = Some(cx.spawn(async move |this, cx| {
@@ -205,50 +206,58 @@ impl VitalsView {
             .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(vitals.host.clone()))
             .child(caption(vitals.system.clone(), cx).truncate())
             .child(caption(uptime, cx))
-            .children(self.ip.map(|ip| self.render_ip(ip, cx)))
+            .children(self.address.as_ref().map(|address| self.render_address(address, cx)))
     }
 
-    fn copy_ip(&mut self, ip: IpAddr, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(ip.to_string()));
-        self.ip_copied = Some(cx.spawn(async move |this, cx| {
+    fn copy_address(&mut self, address: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(address));
+        self.address_copied = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(COPIED_MARK).await;
             // The tab may have been closed.
             let _ = this.update(cx, |this, cx| {
-                this.ip_copied = None;
+                this.address_copied = None;
                 cx.notify();
             });
         }));
         cx.notify();
     }
 
-    fn render_ip(&self, ip: IpAddr, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn render_address(
+        &self,
+        address: &ServerAddress,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (label, address) = match address {
+            ServerAddress::Ip(ip) => ("IP", ip.to_string()),
+            ServerAddress::Name(name) => ("域名", name.clone()),
+        };
         let theme = cx.theme();
         let is_shown = self.layout.read(cx).show_ip;
-        let is_copied = self.ip_copied.is_some();
+        let is_copied = self.address_copied.is_some();
         // The same mask for every address, so its length gives nothing away.
-        let text = if is_shown { ip.to_string() } else { "••••••••".to_owned() };
+        let text = if is_shown { address.clone() } else { "••••••••".to_owned() };
         h_flex()
             .gap_1()
             .text_size(px(13.))
-            .child(div().flex_none().text_color(theme.muted_foreground).child("IP"))
+            .child(div().flex_none().text_color(theme.muted_foreground).child(label))
             .child(
                 div()
-                    .id("copy-ip")
+                    .id("copy-address")
                     .min_w_0()
                     .truncate()
                     .cursor_pointer()
                     .hover(|address| address.text_color(theme.info))
                     .child(text)
                     // Works on a masked address too, without showing it.
-                    .tooltip(|window, cx| Tooltip::new("点击复制 IP").build(window, cx))
-                    .on_click(cx.listener(move |this, _, _, cx| this.copy_ip(ip, cx))),
+                    .tooltip(|window, cx| Tooltip::new("点击复制").build(window, cx))
+                    .on_click(cx.listener(move |this, _, _, cx| this.copy_address(address.clone(), cx))),
             )
             .child(
                 Button::new("toggle-ip")
                     .ghost()
                     .xsmall()
                     .icon(if is_shown { IconName::Eye } else { IconName::EyeOff })
-                    .tooltip(if is_shown { "隐藏 IP" } else { "显示 IP" })
+                    .tooltip(if is_shown { "隐藏地址" } else { "显示地址" })
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.layout.update(cx, |layout, cx| layout.toggle_ip(cx));
                     })),

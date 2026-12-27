@@ -121,19 +121,21 @@ impl ConnectionsView {
     ) {
         let view = cx.weak_entity();
         let groups = self.book.groups.clone();
-        editor::open(original, group, groups, window, cx, move |profile, secret, window, cx| {
+        editor::open(original, group, groups, window, cx, move |profile, changes, window, cx| {
             // The window is open, so its main view is too.
             let _ = view.update(cx, |this, cx| {
                 let id = profile.id.clone();
                 if this.save(this.book.with_profile(profile), window, cx) {
                     this.selected = Some(id.clone());
-                    store_secret(id, secret, window, cx);
+                    store_secret(secrets::proxy_id(&id), changes.proxy, window, cx);
+                    store_secret(id, changes.login, window, cx);
                 }
             });
         });
     }
 
-    /// The copy has no saved password; it is asked for on connecting.
+    /// The copy has no saved passwords. The login is asked for on connecting, the
+    /// proxy's has to be entered in the form.
     fn duplicate(&mut self, profile: &Profile, window: &mut Window, cx: &mut Context<Self>) {
         let copy = Profile {
             id: new_id(),
@@ -163,6 +165,7 @@ impl ConnectionsView {
                 .on_ok(move |_, window, cx| {
                     let _ = view.update(cx, |this, cx| {
                         if this.save(this.book.without_profile(&id), window, cx) {
+                            store_secret(secrets::proxy_id(&id), SecretChange::Forget, window, cx);
                             store_secret(id.clone(), SecretChange::Forget, window, cx);
                         }
                     });
@@ -327,6 +330,7 @@ impl ConnectionsView {
                         this.duplicate(&profile, window, cx);
                     }))
                     .item(item("清除已保存的密码", |_, profile, window, cx| {
+                        store_secret(secrets::proxy_id(&profile.id), SecretChange::Forget, window, cx);
                         store_secret(profile.id, SecretChange::Forget, window, cx);
                     }))
                     .separator()

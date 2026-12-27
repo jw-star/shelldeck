@@ -40,6 +40,7 @@ use crate::{
         hostkeys::HostKeyStore,
         ports::Port,
         processes::ProcessDetails,
+        proxy::Proxy,
     },
     store::Profile,
     term::{TerminalEvent, TerminalView},
@@ -338,6 +339,8 @@ impl SessionView {
         let (target, hosts) = (self.target.clone(), self.hosts.clone());
         let saved = self.profile.as_ref().map(|profile| profile.id.clone());
         self.connecting = Some(cx.spawn_in(window, async move |this, cx| {
+            let proxy_user = target.proxy.as_ref().and_then(|proxy| proxy.server.user.as_ref());
+            let proxy_secret = saved.clone().filter(|_| proxy_user.is_some());
             let secret = match saved {
                 Some(id) => match load_secret(id).await {
                     Ok(secret) => secret,
@@ -357,7 +360,21 @@ impl SessionView {
                 return;
             }
             let (prompts, mut questions) = mpsc::unbounded();
-            let target = Target { secret, ..target };
+            let proxy_password = match proxy_secret {
+                Some(id) => match load_secret(secrets::proxy_id(&id)).await {
+                    Ok(password) => password,
+                    Err(message) => {
+                        // Without it the proxy says no, and there is nothing to ask.
+                        if this.update_in(cx, |_, window, cx| notify_error(message, window, cx)).is_err() {
+                            return;
+                        }
+                        None
+                    }
+                },
+                None => None,
+            };
+            let proxy = target.proxy.map(|proxy| Proxy { password: proxy_password, ..proxy });
+            let target = Target { secret, proxy, ..target };
             let connected = ssh::run(ssh::client::connect(target, hosts, prompts));
             // The question channel closes once connecting is over.
             while let Some(prompt) = questions.next().await {
@@ -695,7 +712,8 @@ async fn load_secret(id: String) -> Result<Option<Secret>, String> {
 pub fn parse_address(text: &str) -> Option<Target> {
     let (user, rest) = match text.trim().rsplit_once('@') {
         Some((user, rest)) => (user.to_owned(), rest),
-        None => (std::env::var("USER").ok()?, text.trim()),
+        // The second is what Windows calls it.
+        None => (std::env::var("USER").or_else(|_| std::env::var("USERNAME")).ok()?, text.trim()),
     };
     let (host, port) = if let Some(rest) = rest.strip_prefix('[') {
         let (host, port) = rest.split_once(']')?;
@@ -711,7 +729,7 @@ pub fn parse_address(text: &str) -> Option<Target> {
         None => 22,
     };
     let is_valid = !user.is_empty() && !host.is_empty() && !host.contains(char::is_whitespace);
-    is_valid.then(|| Target { host: host.to_owned(), port, user, auth: AuthMethod::Password, secret: None })
+    is_valid.then(|| Target { host: host.to_owned(), port, user, auth: AuthMethod::Password, secret: None, proxy: None })
 }
 
 #[cfg(test)]

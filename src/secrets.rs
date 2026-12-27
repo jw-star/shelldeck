@@ -8,6 +8,11 @@ const SERVICE: &str = "ShellDeck";
 /// Keeps test runs away from real entries.
 const SERVICE_VARIABLE: &str = "SHELLDECK_KEYCHAIN_SERVICE";
 
+/// Entry for the password of a connection's proxy.
+pub fn proxy_id(profile_id: &str) -> String {
+    format!("{profile_id}/proxy")
+}
+
 fn entry(profile_id: &str) -> keyring::Result<Entry> {
     let service = std::env::var(SERVICE_VARIABLE).unwrap_or_else(|_| SERVICE.to_owned());
     Entry::new(&service, profile_id)

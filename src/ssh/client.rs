@@ -1,6 +1,6 @@
 //! Connecting: host key confirmation, then authentication.
 
-use std::{fmt, io, path::PathBuf, sync::Arc, time::Duration};
+use std::{fmt, io, net::IpAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use futures::channel::{mpsc, oneshot};
 use russh::{
@@ -8,11 +8,12 @@ use russh::{
     client::{self, AuthResult, Handle, KeyboardInteractiveAuthResponse},
     keys::{self, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate},
 };
-use std::net::IpAddr;
-
 use tokio::net::TcpStream;
 
-use super::hostkeys::{HostKeyStore, Verdict, fingerprint};
+use super::{
+    hostkeys::{HostKeyStore, Verdict, fingerprint},
+    proxy::{Proxy, ProxyError},
+};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(20);
@@ -53,6 +54,7 @@ pub struct Target {
     pub auth: AuthMethod,
     /// Saved password or key passphrase, tried before asking.
     pub secret: Option<Secret>,
+    pub proxy: Option<Proxy>,
 }
 
 /// A question only the user can answer. Dropping `reply` counts as "no".
@@ -88,6 +90,7 @@ pub struct SecretPrompt {
 #[derive(Debug)]
 pub enum ConnectError {
     Unreachable(io::Error),
+    Proxy(ProxyError),
     TimedOut,
     HostKeyChanged {
         host: String,
@@ -106,6 +109,7 @@ impl fmt::Display for ConnectError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unreachable(error) => write!(f, "无法连接服务器：{error}"),
+            Self::Proxy(error) => write!(f, "{error}"),
             Self::TimedOut => write!(f, "连接超时，请检查地址和端口"),
             Self::HostKeyChanged { host, port, .. } => {
                 write!(f, "{host}:{port} 的主机指纹与记录不符，已拦截连接")
@@ -202,8 +206,15 @@ pub struct Session {
     pub(super) handle: Arc<Handle<Handler>>,
     /// The secret that worked, if one was needed.
     pub secret: Option<Secret>,
-    /// The address behind the host name.
-    pub ip: IpAddr,
+    pub address: ServerAddress,
+}
+
+/// Where the server is, as far as we can tell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ServerAddress {
+    Ip(IpAddr),
+    /// Only the proxy knows the address behind this name.
+    Name(String),
 }
 
 impl Session {
@@ -226,27 +237,60 @@ pub async fn connect(
     prompts: mpsc::UnboundedSender<Prompt>,
 ) -> Result<Session, ConnectError> {
     let config = Arc::new(client_config(&target, &hosts)?);
-    let address = (target.host.as_str(), target.port);
-    let socket = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(address))
-        .await
-        .map_err(|_| ConnectError::TimedOut)?
-        .map_err(ConnectError::Unreachable)?;
-    socket.set_nodelay(true).map_err(ConnectError::Unreachable)?;
-    let ip = socket.peer_addr().map_err(ConnectError::Unreachable)?.ip().to_canonical();
+    let (socket, address) = open_socket(&target).await?;
     let handler = Handler {
         host: target.host.clone(),
         port: target.port,
         hosts,
         prompts: Some(prompts.clone()),
     };
-    let mut handle = client::connect_stream(config, socket, handler).await?;
+    let mut handle = client::connect_stream(config, socket, handler)
+        .await
+        .map_err(|error| blame_proxy(error, target.proxy.is_some()))?;
     let secret = match &target.auth {
         AuthMethod::Password => login_with_password(&mut handle, &target, &prompts).await?,
         AuthMethod::KeyFile(path) => {
             login_with_key(&mut handle, &target, path.clone(), &prompts).await?
         }
     };
-    Ok(Session { handle: Arc::new(handle), secret, ip })
+    Ok(Session { handle: Arc::new(handle), secret, address })
+}
+
+/// A proxy that gives up after saying yes looks like a server that hangs up.
+fn blame_proxy(error: ConnectError, has_proxy: bool) -> ConnectError {
+    match error {
+        ConnectError::Ssh(russh::Error::Disconnect | russh::Error::HUP | russh::Error::IO(_))
+            if has_proxy =>
+        {
+            ConnectError::Proxy(ProxyError::Dropped)
+        }
+        error => error,
+    }
+}
+
+async fn open_socket(target: &Target) -> Result<(TcpStream, ServerAddress), ConnectError> {
+    let (socket, address) = match &target.proxy {
+        Some(proxy) => {
+            let socket =
+                proxy.connect(&target.host, target.port).await.map_err(ConnectError::Proxy)?;
+            let address = match target.host.parse() {
+                Ok(ip) => ServerAddress::Ip(ip),
+                Err(_) => ServerAddress::Name(target.host.clone()),
+            };
+            (socket, address)
+        }
+        None => {
+            let address = (target.host.as_str(), target.port);
+            let socket = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(address))
+                .await
+                .map_err(|_| ConnectError::TimedOut)?
+                .map_err(ConnectError::Unreachable)?;
+            let ip = socket.peer_addr().map_err(ConnectError::Unreachable)?.ip();
+            (socket, ServerAddress::Ip(ip.to_canonical()))
+        }
+    };
+    socket.set_nodelay(true).map_err(ConnectError::Unreachable)?;
+    Ok((socket, address))
 }
 
 fn client_config(target: &Target, hosts: &HostKeyStore) -> Result<client::Config, ConnectError> {
