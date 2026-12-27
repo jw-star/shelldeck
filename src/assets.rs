@@ -1,0 +1,27 @@
+//! Our own artwork on top of the icons the component library ships.
+
+use std::borrow::Cow;
+
+use gpui_kit::{AssetSource, SharedString, assets::Assets};
+
+pub const MARK: &str = "shelldeck/mark.svg";
+pub const FOLDER_HISTORY: &str = "shelldeck/folder-history.svg";
+pub const TRANSFER: &str = "shelldeck/transfer.svg";
+
+pub struct AppAssets;
+
+impl AssetSource for AppAssets {
+    fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
+        let ours: &[u8] = match path {
+            MARK => include_bytes!("../assets/mark.svg"),
+            FOLDER_HISTORY => include_bytes!("../assets/folder-history.svg"),
+            TRANSFER => include_bytes!("../assets/transfer.svg"),
+            _ => return Assets.load(path),
+        };
+        Ok(Some(Cow::Borrowed(ours)))
+    }
+
+    fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
+        Assets.list(path)
+    }
+}

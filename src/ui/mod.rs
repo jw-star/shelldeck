@@ -1,0 +1,65 @@
+//! Everything on screen besides the terminal itself.
+
+pub mod command_bar;
+pub mod connections;
+pub mod detail;
+pub mod editor;
+pub mod files;
+pub mod format;
+pub mod history;
+pub mod layout;
+pub mod search_bar;
+pub mod session;
+pub mod theme;
+pub mod transfers;
+pub mod vitals;
+pub mod workspace;
+
+use gpui_kit::{App, Div, SharedString, Window, component::ActiveTheme as _, div, prelude::*, px};
+
+pub fn init(cx: &mut App) {
+    theme::init(cx);
+    connections::init(cx);
+    files::init(cx);
+    workspace::init(cx);
+}
+
+/// Small capitals-like caption above a block of data.
+pub fn caption(text: impl Into<SharedString>, cx: &App) -> Div {
+    div().text_size(px(11.)).text_color(cx.theme().muted_foreground).child(text.into())
+}
+
+pub fn notify_error(message: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
+    use gpui_kit::component::{WindowExt as _, notification::Notification};
+    window.push_notification(Notification::error(message), cx);
+}
+
+/// Asks before something that cannot be undone.
+pub fn confirm(
+    title: String,
+    detail: String,
+    action: &'static str,
+    window: &mut Window,
+    cx: &mut App,
+    on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+) {
+    use gpui_kit::component::{WindowExt as _, button::ButtonVariant, dialog::DialogButtonProps};
+    let on_confirm = std::rc::Rc::new(on_confirm);
+    window.open_alert_dialog(cx, move |dialog, _, _| {
+        let on_confirm = on_confirm.clone();
+        dialog
+            .title(title.clone())
+            .description(detail.clone())
+            .button_props(
+                DialogButtonProps::default()
+                    .ok_text(action)
+                    .ok_variant(ButtonVariant::Danger)
+                    .cancel_text("取消")
+                    .show_cancel(true),
+            )
+            .on_ok(move |_, window, cx| {
+                on_confirm(window, cx);
+                true
+            })
+    });
+}
