@@ -29,6 +29,10 @@ use super::{
     local_names::{LocalNames, local_name},
 };
 
+mod reader;
+
+pub use reader::Reader;
+
 /// Keeps the server's bytes: names are not always UTF-8.
 pub type RemotePath = russh_sftp::protocol::SftpString;
 
@@ -44,6 +48,10 @@ pub enum FileError {
     AlreadyExists(String),
     /// The server sent a name that would leave the target folder.
     UnsafeName(String),
+    /// A pipe or a device, which may never answer.
+    NotAFile,
+    /// Neither shown nor given to a text editor.
+    NotText,
     Cancelled,
 }
 
@@ -60,6 +68,8 @@ impl fmt::Display for FileError {
             Self::Local(error) => write!(f, "本地文件错误：{error}"),
             Self::AlreadyExists(name) => write!(f, "“{name}”已存在"),
             Self::UnsafeName(name) => write!(f, "服务器返回了不安全的文件名：{name}"),
+            Self::NotAFile => write!(f, "不是普通文件"),
+            Self::NotText => write!(f, "不是文本文件"),
             Self::Cancelled => write!(f, "已取消"),
         }
     }

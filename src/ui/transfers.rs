@@ -21,7 +21,10 @@ use tokio::sync::watch;
 
 use super::format;
 use crate::{
-    assets, shortcuts,
+    assets,
+    files::open_in_editor,
+    preview::check_text,
+    shortcuts,
     ssh::{
         self,
         sftp::{FileError, Progress, RemoteFiles, RemotePath, Summary, file_name},
@@ -37,6 +40,10 @@ const MAX_LIST_HEIGHT: f32 = 300.;
 pub enum Job {
     Upload { source: PathBuf, folder: RemotePath },
     Download { source: RemotePath, folder: PathBuf },
+    /// Downloads a file, then opens it with the system's program for it.
+    Open { source: RemotePath, folder: PathBuf },
+    /// The same with the text editor, whatever the type of the file.
+    Edit { source: RemotePath, folder: PathBuf },
 }
 
 impl Job {
@@ -45,7 +52,9 @@ impl Job {
             Self::Upload { source, .. } => {
                 source.file_name().unwrap_or_default().to_string_lossy().into_owned()
             }
-            Self::Download { source, .. } => file_name(source).to_string_lossy().into_owned(),
+            Self::Download { source, .. } | Self::Open { source, .. } | Self::Edit { source, .. } => {
+                file_name(source).to_string_lossy().into_owned()
+            }
         }
     }
 
@@ -171,6 +180,9 @@ impl Transfers {
         let job = self.items[index].job.clone();
         match (result, job) {
             (Ok((saved, summary)), job) => {
+                if let (Job::Open { .. }, Some(path)) = (&job, &saved) {
+                    cx.open_with_system(path);
+                }
                 self.items[index].state = State::Done { saved, skipped: summary.skipped };
                 self.report(News::Done);
                 if let Job::Upload { folder, .. } = job {
@@ -350,8 +362,14 @@ async fn run(
         Job::Upload { source, folder } => {
             Ok((None, files.upload(source, folder, progress).await?))
         }
-        Job::Download { source, folder } => {
+        Job::Download { source, folder } | Job::Open { source, folder } => {
             let (saved, summary) = files.download(source, folder, progress).await?;
+            Ok((Some(saved), summary))
+        }
+        Job::Edit { source, folder } => {
+            check_text(&files, source.clone()).await?;
+            let (saved, summary) = files.download(source, folder, progress).await?;
+            open_in_editor(&saved)?;
             Ok((Some(saved), summary))
         }
     }

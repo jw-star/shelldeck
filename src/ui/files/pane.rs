@@ -40,8 +40,15 @@ impl FilesView {
         let menu = if entries.is_empty() {
             menu
         } else {
-            menu.when(single && entries[0].is_directory(), |menu| {
-                menu.item(item("打开", |this, entries, window, cx| this.open(&entries[0], window, cx)))
+            let is_elsewhere = is_document(&entries[0].name.to_string_lossy());
+            let open = if entries[0].is_directory() || is_elsewhere { "打开" } else { "预览" };
+            menu.when(single, |menu| {
+                menu.item(item(open, |this, entries, window, cx| this.open(&entries[0], window, cx)))
+            })
+            .when(single && !entries[0].is_directory() && !is_elsewhere, |menu| {
+                menu.item(item("用系统编辑器打开", |this, entries, window, cx| {
+                    this.open_in_editor(&entries[0], window, cx);
+                }))
             })
             .when_some(terminal_command, |menu, command| {
                 let view = view.clone();

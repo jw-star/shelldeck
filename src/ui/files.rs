@@ -18,6 +18,7 @@ use gpui_kit::{
         dialog::DialogButtonProps,
         h_flex,
         input::{Input, InputEvent, InputState},
+        notification::Notification,
         menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
         resizable::{h_resizable, resizable_panel},
         scroll::ScrollableElement as _,
@@ -28,12 +29,13 @@ use gpui_kit::{
 };
 
 use super::{
-    confirm, format, notify_error,
+    Answer, confirm, format, notify_error,
     transfers::{Job, TransferEvent, Transfers},
 };
 use crate::{
-    files::downloads_dir,
+    files::{downloads_dir, temporary_folder},
     folders::FolderStore,
+    preview::is_document,
     shortcuts,
     ssh::{
         self, Session,
@@ -107,6 +109,7 @@ pub struct FilesView {
 pub enum FilesEvent {
     /// A command line that enters a folder.
     OpenInTerminal(String),
+    Preview { files: RemoteFiles, entry: Entry },
 }
 
 impl EventEmitter<FilesEvent> for FilesView {}
@@ -417,13 +420,49 @@ impl FilesView {
         cx.notify();
     }
 
-    /// Opens a folder; a file is downloaded.
+    /// Opens a folder; a file is shown here, or by another program if that suits it better.
     fn open(&mut self, entry: &Entry, window: &mut Window, cx: &mut Context<Self>) {
         if entry.is_directory() {
             self.go_to(entry.path.clone(), window, cx);
-        } else {
-            self.download(vec![entry.clone()], downloads_dir(), cx);
+        } else if is_document(&entry.name.to_string_lossy()) {
+            self.ask_open_outside(entry.clone(), window, cx);
+        } else if let Some(files) = self.remote() {
+            cx.emit(FilesEvent::Preview { files, entry: entry.clone() });
         }
+    }
+
+    fn ask_open_outside(&mut self, entry: Entry, window: &mut Window, cx: &mut Context<Self>) {
+        let title = format!("用系统程序打开“{}”？", entry.name.to_string_lossy());
+        let size = match entry.kind {
+            // The size of a link says nothing about the file.
+            EntryKind::Link { .. } => String::new(),
+            _ => format!("（{}）", format::bytes(entry.size)),
+        };
+        let detail = format!("会先下载到临时文件夹{size}，在里面修改不会传回服务器。");
+        let view = cx.weak_entity();
+        confirm(title, detail, Answer::Go("打开"), window, cx, move |window, cx| {
+            let source = entry.path.clone();
+            let _ = view.update(cx, |this, cx| match temporary_folder() {
+                Ok(folder) => this.start(Job::Open { source, folder }, cx),
+                Err(error) => notify_error(format!("无法建立临时文件夹：{error}"), window, cx),
+            });
+        });
+    }
+
+    /// Opens a copy in the text editor. What is changed there stays there.
+    fn open_in_editor(&mut self, entry: &Entry, window: &mut Window, cx: &mut Context<Self>) {
+        match temporary_folder() {
+            Ok(folder) => {
+                self.start(Job::Edit { source: entry.path.clone(), folder }, cx);
+                let note = "会在系统编辑器里打开一份副本，在里面修改不会传回服务器";
+                window.push_notification(Notification::info(note), cx);
+            }
+            Err(error) => notify_error(format!("无法建立临时文件夹：{error}"), window, cx),
+        }
+    }
+
+    pub fn download_here(&mut self, entry: Entry, cx: &mut Context<Self>) {
+        self.download(vec![entry], downloads_dir(), cx);
     }
 
     fn start(&mut self, job: Job, cx: &mut Context<Self>) {
@@ -559,7 +598,7 @@ impl FilesView {
         confirm(
             title,
             "将从服务器上永久删除，文件夹会连同其中的内容一起删除，无法恢复。".to_owned(),
-            "删除",
+            Answer::Destroy("删除"),
             window,
             cx,
             move |window, cx| {

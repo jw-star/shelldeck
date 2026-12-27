@@ -8,6 +8,7 @@ pub mod files;
 pub mod format;
 pub mod history;
 pub mod layout;
+pub mod preview;
 pub mod search_bar;
 pub mod session;
 pub mod theme_menu;
@@ -33,17 +34,29 @@ pub fn notify_error(message: impl Into<SharedString>, window: &mut Window, cx: &
     window.push_notification(Notification::error(message), cx);
 }
 
-/// Asks before something that cannot be undone.
+/// The button that agrees.
+#[derive(Clone, Copy)]
+pub enum Answer {
+    /// For what cannot be undone.
+    Destroy(&'static str),
+    Go(&'static str),
+}
+
+/// Asks before doing something.
 pub fn confirm(
     title: String,
     detail: String,
-    action: &'static str,
+    answer: Answer,
     window: &mut Window,
     cx: &mut App,
     on_confirm: impl Fn(&mut Window, &mut App) + 'static,
 ) {
     use gpui_kit::component::{WindowExt as _, button::ButtonVariant, dialog::DialogButtonProps};
     let on_confirm = std::rc::Rc::new(on_confirm);
+    let (label, variant) = match answer {
+        Answer::Destroy(label) => (label, ButtonVariant::Danger),
+        Answer::Go(label) => (label, ButtonVariant::Primary),
+    };
     window.open_alert_dialog(cx, move |dialog, _, _| {
         let on_confirm = on_confirm.clone();
         dialog
@@ -51,8 +64,8 @@ pub fn confirm(
             .description(detail.clone())
             .button_props(
                 DialogButtonProps::default()
-                    .ok_text(action)
-                    .ok_variant(ButtonVariant::Danger)
+                    .ok_text(label)
+                    .ok_variant(variant)
                     .cancel_text("取消")
                     .show_cancel(true),
             )

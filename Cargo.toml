@@ -7,7 +7,10 @@ rust-version = "1.101"
 description = "A native SSH workspace for macOS and Windows: terminals, files and live server vitals."
 
 [dependencies]
-gpui-kit = "1.1"
+gpui-kit = { version = "1.1", features = [
+    "tree-sitter", "tree-sitter-bash", "tree-sitter-javascript", "tree-sitter-python",
+    "tree-sitter-toml", "tree-sitter-yaml",
+] }
 alacritty_terminal = "0.26"
 russh = { version = "0.67", default-features = false, features = [
     "ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh",
@@ -24,6 +27,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio-socks = "0.5.3"
 base64 = "0.22"
+encoding_rs = "0.8"
+tempfile = "3"
 
 [build-dependencies]
 embed-resource = "3"
@@ -44,5 +49,4 @@ lto = "thin"
 strip = true
 
 [dev-dependencies]
-tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }

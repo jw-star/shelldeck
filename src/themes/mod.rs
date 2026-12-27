@@ -1,5 +1,6 @@
 //! Colors of the window and the terminal, and the choice between them.
 
+mod code;
 mod looks;
 
 use std::rc::Rc;
@@ -175,5 +176,7 @@ fn config(look: &Look, mode: ThemeMode) -> ThemeConfig {
     colors.success = color(tones.good);
     colors.warning = color(tones.warn);
     colors.danger = color(tones.bad);
+    // Tests cover every look; without it, code shows in the library's colors.
+    config.highlight = code::style(look).ok();
     config
 }

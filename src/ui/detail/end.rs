@@ -11,7 +11,7 @@ use crate::{
         self,
         processes::{EndError, ProcessId, Signal},
     },
-    ui::{confirm, notify_error},
+    ui::{Answer, confirm, notify_error},
 };
 
 /// What the user should know before agreeing.
@@ -46,7 +46,7 @@ impl<R: Row> DetailView<R> {
         confirm(
             format!("{verb}“{}”（PID {}）？", process.name, process.pid),
             consequences(&process.name, signal, R::DETAILS),
-            action,
+            Answer::Destroy(action),
             window,
             cx,
             move |window, cx| {

@@ -20,6 +20,7 @@ use russh::{
     keys::{Algorithm, PrivateKey},
     server::{self, Auth, Response, Server as _},
 };
+use shelldeck::preview::{self, Part, TEXT_LIMIT};
 use shelldeck::ssh::{
     AuthMethod, ConnectError, GridSize, Prompt, Session, ShellInput, ShellOutput, Target,
     client::{Secret, ServerAddress, connect},
@@ -415,6 +416,41 @@ async fn a_failed_download_leaves_the_old_file_alone() {
     std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o600)).unwrap();
     files.download(remote(&source), back.clone(), progress()).await.unwrap();
     assert_eq!(std::fs::read(back.join("a.txt")).unwrap(), b"new");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn previews_read_no_more_than_they_show() {
+    let sshd = Sshd::start();
+    let files = sshd.session().await.open_files().await.unwrap();
+    let root = TempDir::new().unwrap();
+    let load = |name: &str| preview::load(files.clone(), remote(&root.path().join(name)));
+    let lines: String = (0..400_000).map(|number| format!("line {number}\n")).collect();
+    assert!(lines.len() as u64 > TEXT_LIMIT);
+    std::fs::write(root.path().join("app.log"), &lines).unwrap();
+    std::fs::write(root.path().join("data.txt"), &lines).unwrap();
+    std::fs::write(root.path().join("空"), "").unwrap();
+    std::fs::write(root.path().join("tool"), b"\x7fELF\0\0").unwrap();
+    std::os::unix::fs::symlink("data.txt", root.path().join("link")).unwrap();
+    assert!(Command::new("mkfifo").arg(root.path().join("pipe")).status().unwrap().success());
+
+    let log = load("app.log").await.unwrap();
+    assert_eq!((log.size, log.part), (lines.len() as u64, Part::End));
+    let end = log.text.text;
+    assert!(end.starts_with("line ") && end.ends_with("line 399999\n") && lines.ends_with(&end));
+
+    let start = load("link").await.unwrap();
+    assert_eq!(start.part, Part::Start);
+    assert!(start.text.text.len() as u64 <= TEXT_LIMIT && lines.starts_with(&(start.text.text + "\n")));
+
+    let empty = load("空").await.unwrap();
+    assert_eq!((empty.text.text.as_str(), empty.part), ("", Part::All));
+    assert!(matches!(load("tool").await, Err(FileError::NotText)));
+    let check = |name: &str| preview::check_text(&files, remote(&root.path().join(name)));
+    assert!(matches!(check("tool").await, Err(FileError::NotText)));
+    assert!(check("app.log").await.is_ok());
+    // Opening a pipe would wait for a writer.
+    assert!(matches!(load("pipe").await, Err(FileError::NotAFile)));
+    assert!(matches!(load("missing").await, Err(FileError::Remote(_))));
 }
 
 #[tokio::test(flavor = "multi_thread")]
