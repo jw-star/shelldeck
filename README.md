@@ -2,6 +2,10 @@
 
 macOS（Apple Silicon）和 Windows 上的 SSH 客户端：多标签终端、SFTP 文件区、服务器监控放在一个窗口里。用 Rust 和 GPUI 写成。
 
+![ShellDeck 演示：连接服务器、查看日志、搜索历史命令、查看端口、结束进程、下载文件](docs/demo.gif)
+
+从 [Releases](https://github.com/jw-star/shelldeck/releases) 下载安装包，或者按下面的步骤自己编译。
+
 ## 构建和运行
 
 需要 Rust 1.101 以上。
