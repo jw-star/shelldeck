@@ -110,3 +110,7 @@ SHELLDECK_KEYCHAIN_SERVICE=ShellDeckTest cargo test --test keychain -- --ignored
 ```
 
 `tests/ssh.rs` 会在本机随机端口启动系统自带的 `sshd`，只在 macOS 和 Linux 上运行。
+
+## 许可证
+
+[MIT](LICENSE)
