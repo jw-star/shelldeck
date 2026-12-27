@@ -15,7 +15,6 @@ use gpui_kit::{
     Point, Rgba, ScrollEvent, ShapedLine, SharedString, StrikethroughStyle, Task, TextAlign,
     TextRun, UTF16Selection, UnderlineStyle, Window, actions, canvas,
     component::{
-        ActiveTheme as _,
         menu::{ContextMenuExt as _, PopupMenuItem},
     },
     div, fill, font, outline, point, prelude::*, px, size,

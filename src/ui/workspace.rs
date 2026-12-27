@@ -4,7 +4,7 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, Focusable as _, IntoElement, KeyBinding, MouseButton, Render,
     SharedString, Subscription, Window, actions,
     component::{
-        ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, Theme, TitleBar, WindowExt as _,
+        ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, TitleBar, WindowExt as _,
         button::{Button, ButtonVariants as _},
         h_flex, v_flex,
     },
@@ -15,11 +15,13 @@ use super::{
     connections::{ConnectionsEvent, ConnectionsView, NewConnection},
     layout::Layout,
     session::{SessionEvent, SessionView, Status},
+    theme_menu::theme_button,
 };
 use crate::{
     assets, shortcuts,
     ssh::{Target, hostkeys::HostKeyStore},
     store::{Profile, Store},
+    themes,
 };
 
 actions!(
@@ -92,7 +94,7 @@ impl Workspace {
                 ),
             }),
             cx.observe_window_appearance(window, |_, window, cx| {
-                Theme::sync_system_appearance(Some(window), cx);
+                themes::system_changed(window, cx);
             }),
             cx.observe(&layout, |_, _, cx| cx.notify()),
             cx.observe_window_bounds(window, |this, window, cx| {
@@ -311,6 +313,12 @@ impl Workspace {
                                 ),
                         )
                     }),
+            )
+            .child(
+                h_flex()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .when(self.active == 0, |button| button.pr_2())
+                    .child(theme_button()),
             )
             .children(panes)
     }

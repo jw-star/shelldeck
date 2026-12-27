@@ -10,7 +10,7 @@ pub mod history;
 pub mod layout;
 pub mod search_bar;
 pub mod session;
-pub mod theme;
+pub mod theme_menu;
 pub mod transfers;
 pub mod vitals;
 pub mod workspace;
@@ -18,7 +18,6 @@ pub mod workspace;
 use gpui_kit::{App, Div, SharedString, Window, component::ActiveTheme as _, div, prelude::*, px};
 
 pub fn init(cx: &mut App) {
-    theme::init(cx);
     connections::init(cx);
     files::init(cx);
     workspace::init(cx);

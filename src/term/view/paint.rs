@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) fn palette(cx: &App) -> &'static Palette {
-    if cx.theme().is_dark() { &palette::DARK } else { &palette::LIGHT }
+    &crate::themes::current(cx).terminal
 }
 
 pub(super) fn terminal_font(bold: bool, italic: bool) -> Font {

@@ -2,7 +2,7 @@
 
 use gpui_kit::{
     App, Bounds, KeyBinding, Menu, MenuItem, OsAction, WindowBounds, WindowOptions, actions,
-    component::{Theme, TitleBar, input},
+    component::{TitleBar, input},
     prelude::*,
     px, size,
 };
@@ -11,8 +11,9 @@ use crate::{
     assets::AppAssets,
     files, shortcuts,
     ssh::{AuthMethod, Target, hostkeys::HostKeyStore},
+    settings::SettingsStore,
     store::Store,
-    term,
+    term, themes,
     ui::{
         self, connections::NewConnection,
         session::parse_address,
@@ -50,6 +51,7 @@ pub fn run() {
         gpui_kit::init(cx);
         term::view::init(cx);
         ui::init(cx);
+        themes::init(SettingsStore::new(files::data_dir().join("settings.json")), cx);
         cx.bind_keys([
             KeyBinding::new(shortcuts::QUIT.keys(), Quit, None),
             #[cfg(target_os = "macos")]
@@ -74,7 +76,6 @@ pub fn run() {
             ..TitleBar::window_options()
         };
         gpui_kit::open_window(options, cx, |window, cx| {
-            Theme::sync_system_appearance(Some(window), cx);
             cx.new(|cx| Workspace::new(store, hosts, target, window, cx))
         })
         .detach_and_log_err(cx);

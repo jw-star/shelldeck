@@ -23,7 +23,7 @@ pub struct Palette {
     pub ansi: [Rgb; 16],
 }
 
-const fn hex(value: u32) -> Rgb {
+pub const fn hex(value: u32) -> Rgb {
     Rgb { r: (value >> 16) as u8, g: (value >> 8) as u8, b: value as u8 }
 }
 

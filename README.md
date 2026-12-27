@@ -74,6 +74,8 @@ Windows 上 Ctrl 加字母留给终端里的程序，Ctrl+C 仍然是中断命�
 
 文件区“新建文件夹”左边是历史文件夹，按服务器分开记录最近打开的 50 个，可以跳转、复制路径或清空列表。
 
+标签栏右侧的调色板图标可以切换主题，界面和终端配色一起换，立即生效并记住。默认跟随系统的浅色或深色，也可以固定用一种：浅色有 ShellDeck 日、Solarized 亮、Catppuccin Latte，深色有 ShellDeck 夜、Nord、Dracula、Gruvbox、Tokyo Night。
+
 程序在 vim、top 等里接管鼠标时，按住 ⇧ 可以照常选中文字。
 
 ## 数据放在哪里
@@ -82,6 +84,7 @@ Windows 上 Ctrl 加字母留给终端里的程序，Ctrl+C 仍然是中断命�
 
 - `~/Library/Application Support/ShellDeck/connections.json`：连接和分组，不含密码。
 - `~/Library/Application Support/ShellDeck/folders.json`：每台服务器打开过的文件夹。
+- `~/Library/Application Support/ShellDeck/settings.json`：选择的主题。
 - `~/Library/Application Support/ShellDeck/known_hosts`：确认过的主机指纹。
 - 系统钥匙串，服务名 `ShellDeck`：密码、私钥口令和代理密码，只在你填写或勾选“记住”后保存。
 
@@ -101,6 +104,7 @@ Windows 上 Ctrl 加字母留给终端里的程序，Ctrl+C 仍然是中断命�
 - `src/ssh/`：连接、指纹、终端通道、SFTP、监控。跑在 tokio 上，用 channel 和界面通信。
 - `src/term/`：终端模拟（alacritty_terminal）和绘制。大量输出按 8 毫秒或 512 KB 合并刷新。
 - `src/ui/`：窗口、连接管理器、会话页、文件区、监控栏。
+- `src/themes/`：各个主题的配色，在 `looks.rs` 里添加新主题。测试会检查文字对比度。
 - `src/shortcuts.rs`：两个系统各自的快捷键和用语。
 - `scripts/icon.swift`、`scripts/icon.sh`：绘制应用图标，再转成 Windows 用的格式。
 
@@ -114,3 +118,5 @@ SHELLDECK_KEYCHAIN_SERVICE=ShellDeckTest cargo test --test keychain -- --ignored
 ## 许可证
 
 [MIT](LICENSE)
+
+Solarized、Catppuccin、Nord、Dracula、Gruvbox 和 Tokyo Night 的配色来自各自的同名开源项目，个别颜色为了看得清做了调整。
