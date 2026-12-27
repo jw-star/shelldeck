@@ -400,6 +400,80 @@ async fn folders_survive_a_round_trip() {
     assert_eq!(names.count(), 4, "no part files are left");
 }
 
+/// What is in a folder, by name. Files may be cleaned up while it looks.
+fn contents(folder: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let read = |item: std::fs::DirEntry| match std::fs::read(item.path()) {
+        Ok(bytes) => Some((item.file_name().into_string().unwrap(), bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => panic!("{:?}: {error}", item.path()),
+    };
+    std::fs::read_dir(folder).unwrap().filter_map(|item| read(item.unwrap())).collect()
+}
+
+/// Every one is large enough to take several writes.
+fn write_many(folder: &Path) {
+    std::fs::create_dir_all(folder).unwrap();
+    for number in 0..40_u8 {
+        std::fs::write(folder.join(format!("{number:02}")), vec![number; 300_000]).unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn many_files_arrive_complete_and_are_all_counted() {
+    let sshd = Sshd::start();
+    let files = sshd.session().await.open_files().await.unwrap();
+    let root = TempDir::new().unwrap();
+    let (local, server, back) =
+        (root.path().join("many"), root.path().join("server"), root.path().join("back"));
+    write_many(&local);
+    std::fs::create_dir(&server).unwrap();
+    std::fs::create_dir(&back).unwrap();
+
+    let sender = progress();
+    let sent = sender.subscribe();
+    files.upload(local.clone(), remote(&server), sender).await.unwrap();
+    assert!(contents(&server.join("many")) == contents(&local));
+    assert_eq!((sent.borrow().done, sent.borrow().total), (12_000_000, 12_000_000));
+
+    let sender = progress();
+    let received = sender.subscribe();
+    files.download(remote(&server.join("many")), back.clone(), sender).await.unwrap();
+    assert!(contents(&back.join("many")) == contents(&local));
+    assert_eq!((received.borrow().done, received.borrow().total), (12_000_000, 12_000_000));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_bad_file_stops_the_folder_and_leaves_nothing_half_done() {
+    let sshd = Sshd::start();
+    let files = sshd.session().await.open_files().await.unwrap();
+    let root = TempDir::new().unwrap();
+    let (local, server, back) =
+        (root.path().join("many"), root.path().join("server"), root.path().join("back"));
+    write_many(&local);
+    std::fs::create_dir(&server).unwrap();
+    std::fs::create_dir(&back).unwrap();
+    let whole = contents(&local);
+    std::fs::set_permissions(local.join("20"), PermissionsExt::from_mode(0o000)).unwrap();
+
+    assert!(files.upload(local.clone(), remote(&server), progress()).await.is_err());
+    // What was cut off is removed from the server after the upload has failed.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let is_whole = |folder: &Path| contents(folder).iter().all(|file| whole.get(file.0) == Some(file.1));
+    while !is_whole(&server.join("many")) {
+        assert!(Instant::now() < deadline, "half an upload is left on the server");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    assert!(files.download(remote(&local), back.clone(), progress()).await.is_err());
+    let names: Vec<String> = contents(&back.join("many")).into_keys().collect();
+    assert!(is_whole(&back.join("many")), "half a download is left: {names:?}");
+
+    // The connection still has all its places.
+    std::fs::set_permissions(local.join("20"), PermissionsExt::from_mode(0o600)).unwrap();
+    files.upload(local.clone(), remote(&server), progress()).await.unwrap();
+    assert!(contents(&server.join("many")) == whole);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_download_leaves_the_old_file_alone() {
     let sshd = Sshd::start();

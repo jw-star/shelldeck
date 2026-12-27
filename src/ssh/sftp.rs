@@ -30,8 +30,10 @@ use super::{
 };
 
 mod reader;
+mod slots;
 
 pub use reader::Reader;
+use slots::Slots;
 
 /// Keeps the server's bytes: names are not always UTF-8.
 pub type RemotePath = russh_sftp::protocol::SftpString;
@@ -131,6 +133,7 @@ pub struct Summary {
 #[derive(Clone)]
 pub struct RemoteFiles {
     sftp: Arc<SftpSession>,
+    slots: Slots,
 }
 
 impl Session {
@@ -141,7 +144,7 @@ impl Session {
         let sftp = SftpSession::new_with_config(channel.into_stream(), config)
             .await
             .map_err(|error| ConnectError::Ssh(russh::Error::IO(io::Error::other(error))))?;
-        Ok(RemoteFiles { sftp: Arc::new(sftp) })
+        Ok(RemoteFiles { sftp: Arc::new(sftp), slots: Slots::new() })
     }
 }
 
@@ -253,26 +256,28 @@ impl RemoteFiles {
         let metadata = self.sftp.metadata(source.clone()).await?;
         let target = folder.join(local_name(file_name(&source))?);
         let (steps, summary) = self.plan_download(source, &target, &metadata).await?;
-        let mut done = 0;
-        let total = steps.iter().filter_map(|step| step.size).sum();
-        progress.send_replace(Progress { done, total });
-        for step in steps {
-            if step.size.is_none() {
-                match fs::create_dir(&step.local).await {
-                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists && step.local.is_dir() => {}
-                    created => created?,
-                }
-                continue;
+        let (folders, items) = split(steps, &progress);
+        for folder in folders {
+            match fs::create_dir(&folder.local).await {
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists && folder.local.is_dir() => {}
+                created => created?,
             }
-            let remote = self.sftp.open(step.remote).await?;
-            // Written beside the target and renamed, so a file with the final
-            // name is always complete and an old one survives a failure.
-            let part = PartFile::new(&step.local);
-            let local = fs::File::create_new(&part.path).await?;
-            done = copy(remote, local, done, total, &progress).await?;
-            fs::rename(&part.path, &step.local).await?;
         }
+        let jobs = items.into_iter().map(|step| self.clone().download_file(step, progress.clone()));
+        self.slots.run(jobs).await?;
         Ok((target, summary))
+    }
+
+    async fn download_file(self, step: Step, progress: watch::Sender<Progress>) -> Result<()> {
+        let remote = self.sftp.open(step.remote).await?;
+        // Written beside the target and renamed, so a file with the final
+        // name is always complete and an old one survives a failure.
+        let part = PartFile::new(&step.local);
+        // Not in the background: when another file fails just then, the part
+        // file would be created after it was cleaned up.
+        let local = fs::File::from_std(std::fs::File::create_new(&part.path)?);
+        copy(remote, local, &progress).await?;
+        Ok(fs::rename(&part.path, &step.local).await?)
     }
 
     async fn plan_download(
@@ -343,37 +348,35 @@ impl RemoteFiles {
         })?;
         let target = folder.join(name.as_encoded_bytes());
         let (steps, summary) = plan_upload(source, target).await?;
-        let mut done = 0;
-        let total = steps.iter().filter_map(|step| step.size).sum();
-        progress.send_replace(Progress { done, total });
-        for step in steps {
-            let existing = self.lookup(step.remote.clone()).await?;
-            if step.size.is_none() {
-                if existing.is_none() {
-                    self.sftp.create_dir(step.remote).await?;
-                }
-                continue;
+        let (folders, items) = split(steps, &progress);
+        for folder in folders {
+            if self.lookup(folder.remote.clone()).await?.is_none() {
+                self.sftp.create_dir(folder.remote).await?;
             }
-            let local = fs::File::open(&step.local).await?;
-            let mode = upload_mode(&local.metadata().await?);
-            let mut attributes = FileAttributes::empty();
-            if existing.is_none() {
-                attributes.permissions = mode;
-            }
-            // Writing in place keeps the owner and mode of a replaced file.
-            let flags = OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE;
-            let remote = self
-                .sftp
-                .open_with_flags_and_attributes(step.remote.clone(), flags, attributes)
-                .await?;
-            let unfinished = UnfinishedUpload {
-                files: self.clone(),
-                path: existing.is_none().then_some(step.remote),
-            };
-            done = copy(local, remote, done, total, &progress).await?;
-            unfinished.finish();
         }
+        let jobs = items.into_iter().map(|step| self.clone().upload_file(step, progress.clone()));
+        self.slots.run(jobs).await?;
         Ok(summary)
+    }
+
+    async fn upload_file(self, step: Step, progress: watch::Sender<Progress>) -> Result<()> {
+        let is_new = self.lookup(step.remote.clone()).await?.is_none();
+        let local = fs::File::open(&step.local).await?;
+        let mode = upload_mode(&local.metadata().await?);
+        let mut attributes = FileAttributes::empty();
+        if is_new {
+            attributes.permissions = mode;
+        }
+        // Before opening: the server may create the file and the answer be lost.
+        let unfinished =
+            UnfinishedUpload { files: self.clone(), path: is_new.then(|| step.remote.clone()) };
+        // Writing in place keeps the owner and mode of a replaced file.
+        let flags = OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE;
+        let remote =
+            self.sftp.open_with_flags_and_attributes(step.remote, flags, attributes).await?;
+        copy(local, remote, &progress).await?;
+        unfinished.finish();
+        Ok(())
     }
 
     async fn refuse_existing(&self, path: &RemotePath) -> Result<()> {
@@ -426,13 +429,18 @@ async fn plan_upload(source: PathBuf, target: RemotePath) -> Result<(Vec<Step>, 
     Ok((steps, Summary { skipped }))
 }
 
+/// Folders, each after the one it is in, and files. The files' sizes are the total.
+fn split(steps: Vec<Step>, progress: &watch::Sender<Progress>) -> (Vec<Step>, Vec<Step>) {
+    let total = steps.iter().filter_map(|step| step.size).sum();
+    progress.send_replace(Progress { done: 0, total });
+    steps.into_iter().partition(|step| step.size.is_none())
+}
+
 async fn copy(
     mut from: impl AsyncRead + Unpin,
     mut to: impl AsyncWrite + Unpin,
-    mut done: u64,
-    total: u64,
     progress: &watch::Sender<Progress>,
-) -> Result<u64> {
+) -> Result<()> {
     let mut buffer = vec![0; COPY_BUFFER];
     loop {
         let read = from.read(&mut buffer).await?;
@@ -440,13 +448,12 @@ async fn copy(
             break;
         }
         to.write_all(&buffer[..read]).await?;
-        done += read as u64;
-        progress.send_replace(Progress { done, total });
+        // Other files of the same transfer count along.
+        progress.send_modify(|progress| progress.done += read as u64);
     }
     to.flush().await?;
     // For a remote file this is where late write errors show up.
-    to.shutdown().await?;
-    Ok(done)
+    Ok(to.shutdown().await?)
 }
 
 /// A download in progress; removed again unless it was renamed into place.
