@@ -1,9 +1,9 @@
 //! The left rail: what the server is doing right now.
 
-use std::{collections::VecDeque, net::IpAddr};
+use std::{collections::VecDeque, net::IpAddr, time::Duration};
 
 use gpui_kit::{
-    App, Bounds, Context, Div, Entity, EventEmitter, FontWeight, Hsla, IntoElement, PathBuilder, Pixels, Render,
+    App, Bounds, ClipboardItem, Context, Div, Entity, EventEmitter, FontWeight, Hsla, IntoElement, PathBuilder, Pixels, Render,
     Task, Window, canvas,
     component::{
         ActiveTheme as _, IconName, Sizable as _, button::{Button, ButtonVariants as _}, h_flex, scroll::ScrollableElement as _, tooltip::Tooltip, v_flex,
@@ -18,6 +18,7 @@ use crate::ssh::{
 };
 
 const HISTORY: usize = 60;
+const COPIED_MARK: Duration = Duration::from_millis(1200);
 const WARN_PERCENT: f32 = 75.;
 const ALARM_PERCENT: f32 = 90.;
 /// Below this the network graph would magnify noise.
@@ -79,6 +80,8 @@ pub enum VitalsEvent {
 pub struct VitalsView {
     layout: Entity<Layout>,
     ip: Option<IpAddr>,
+    /// Says so until the task ends.
+    ip_copied: Option<Task<()>>,
     state: State,
     /// No connection is feeding this view; numbers shown are old.
     stale: bool,
@@ -105,6 +108,7 @@ impl VitalsView {
         Self {
             layout,
             ip: None,
+            ip_copied: None,
             state: State::Waiting,
             stale: true,
             cpu: VecDeque::new(),
@@ -204,20 +208,54 @@ impl VitalsView {
             .children(self.ip.map(|ip| self.render_ip(ip, cx)))
     }
 
+    fn copy_ip(&mut self, ip: IpAddr, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(ip.to_string()));
+        self.ip_copied = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPIED_MARK).await;
+            // The tab may have been closed.
+            let _ = this.update(cx, |this, cx| {
+                this.ip_copied = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
     fn render_ip(&self, ip: IpAddr, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
         let is_shown = self.layout.read(cx).show_ip;
+        let is_copied = self.ip_copied.is_some();
         // The same mask for every address, so its length gives nothing away.
-        let text = if is_shown { format!("IP {ip}") } else { "IP ••••••••".to_owned() };
-        h_flex().gap_1().child(caption(text, cx).min_w_0().truncate()).child(
-            Button::new("toggle-ip")
-                .ghost()
-                .xsmall()
-                .icon(if is_shown { IconName::Eye } else { IconName::EyeOff })
-                .tooltip(if is_shown { "隐藏 IP" } else { "显示 IP" })
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.layout.update(cx, |layout, cx| layout.toggle_ip(cx));
-                })),
-        )
+        let text = if is_shown { ip.to_string() } else { "••••••••".to_owned() };
+        h_flex()
+            .gap_1()
+            .text_size(px(13.))
+            .child(div().flex_none().text_color(theme.muted_foreground).child("IP"))
+            .child(
+                div()
+                    .id("copy-ip")
+                    .min_w_0()
+                    .truncate()
+                    .cursor_pointer()
+                    .hover(|address| address.text_color(theme.info))
+                    .child(text)
+                    // Works on a masked address too, without showing it.
+                    .tooltip(|window, cx| Tooltip::new("点击复制 IP").build(window, cx))
+                    .on_click(cx.listener(move |this, _, _, cx| this.copy_ip(ip, cx))),
+            )
+            .child(
+                Button::new("toggle-ip")
+                    .ghost()
+                    .xsmall()
+                    .icon(if is_shown { IconName::Eye } else { IconName::EyeOff })
+                    .tooltip(if is_shown { "隐藏 IP" } else { "显示 IP" })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.layout.update(cx, |layout, cx| layout.toggle_ip(cx));
+                    })),
+            )
+            .when(is_copied, |row| {
+                row.child(caption("已复制", cx).flex_none().text_color(theme.success))
+            })
     }
 
     fn render_cpu(&self, vitals: &Vitals, cx: &Context<Self>) -> impl IntoElement + use<> {
