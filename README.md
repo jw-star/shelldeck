@@ -63,6 +63,8 @@ Windows 上 Ctrl 加字母留给终端里的程序，Ctrl+C 仍然是中断命�
 
 标签栏右侧的调色板图标可以切换主题，界面和终端配色一起换，立即生效并记住。默认跟随系统的浅色或深色，也可以固定用一种：浅色有 ShellDeck 日、Solarized 亮、Catppuccin Latte，深色有 ShellDeck 夜、Nord、Dracula、Gruvbox、Tokyo Night。
 
+![六种主题：ShellDeck 日、Catppuccin Latte、Nord、Dracula、Gruvbox、Tokyo Night](docs/themes.png)
+
 程序在 vim、top 等里接管鼠标时，按住 ⇧ 可以照常选中文字。
 
 ## 数据放在哪里
