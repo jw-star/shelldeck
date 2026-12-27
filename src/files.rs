@@ -4,8 +4,11 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    process::Command,
 };
+
+mod editor;
+
+pub use editor::open_in_editor;
 
 /// Overrides the data directory, for tests and side-by-side setups.
 pub const DATA_DIR_VARIABLE: &str = "SHELLDECK_DATA_DIR";
@@ -30,22 +33,6 @@ pub fn temporary_folder() -> io::Result<PathBuf> {
     #[cfg(unix)]
     folder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
     Ok(folder.tempdir()?.keep())
-}
-
-/// Opens a file in the system's text editor. Never by its type: opening a
-/// script that way could run it.
-pub fn open_in_editor(path: &Path) -> io::Result<()> {
-    let mut command = if cfg!(target_os = "macos") {
-        let mut open = Command::new("/usr/bin/open");
-        open.arg("-t");
-        open
-    } else {
-        Command::new("notepad.exe")
-    };
-    let mut editor = command.arg(path).spawn()?;
-    // Collects the exit status, which would linger otherwise.
-    std::thread::spawn(move || editor.wait());
-    Ok(())
 }
 
 pub fn home_dir() -> PathBuf {

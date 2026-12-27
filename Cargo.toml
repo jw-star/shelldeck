@@ -30,6 +30,10 @@ base64 = "0.22"
 encoding_rs = "0.8"
 tempfile = "3"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFError", "CFURL"] }
+objc2-core-services = { version = "0.3", default-features = false, features = ["std", "LaunchServices", "LSConstants", "LSInfo"] }
+
 [build-dependencies]
 embed-resource = "3"
 
