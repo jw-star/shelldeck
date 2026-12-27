@@ -4,35 +4,22 @@ macOS（Apple Silicon）和 Windows 上的 SSH 客户端：多标签终端、SFT
 
 ![ShellDeck 演示：连接服务器、查看日志、搜索历史命令、查看端口、结束进程、下载文件](docs/demo.gif)
 
-从 [Releases](https://github.com/jw-star/shelldeck/releases) 下载安装包，或者按下面的步骤自己编译。
+## 下载和启动
 
-## 构建和运行
+到 [Releases](https://github.com/jw-star/shelldeck/releases) 下载对应系统的压缩包。程序没有苹果或微软认证的签名，第一次打开会被系统拦下，按下面的步骤放行一次，以后就能直接打开。
 
-需要 Rust 1.101 以上。
+**macOS 12 以上（Apple Silicon，不支持 Intel 芯片）**：文件名以 `macos-arm64.zip` 结尾
 
-macOS 上还需要 Xcode 命令行工具：
+1. 双击解压，把 `ShellDeck.app` 拖进“应用程序”文件夹。
+2. 双击打开。看到无法验证的提示时，点“完成”，不要点“移到废纸篓”。
+3. 打开“系统设置 → 隐私与安全性”，往下找到 ShellDeck 的提示，点“仍要打开”，再输入开机密码确认。
 
-```bash
-scripts/bundle.sh          # 生成 target/ShellDeck.app
-open target/ShellDeck.app
-```
+**Windows 10 以上（64 位）**：文件名以 `windows-x64.zip` 结尾
 
-Windows 10 以上，还需要 Visual Studio 生成工具里的“使用 C++ 的桌面开发”：
+1. 右键压缩包，选“全部解压缩”，把 `ShellDeck.exe` 放到你想放的文件夹。不用安装。
+2. 双击 `ShellDeck.exe`。出现“Windows 已保护你的电脑”时，点“更多信息 → 仍要运行”。
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\bundle.ps1   # 生成 target\ShellDeck-版本号-windows.zip
-```
-
-压缩包里只有一个 `ShellDeck.exe`，解压后直接运行，不用安装运行库。
-
-没有 Windows 电脑也能拿到程序：每次推送到 `main`，GitHub Actions 都会编译一份。在仓库的 Actions 页面打开最近一次 Windows 运行，从底部的 Artifacts 下载 `ShellDeck-windows`（需要登录 GitHub）。
-
-开发时可以直接运行，也可以带上地址跳过连接管理器：
-
-```bash
-cargo run
-cargo run -- user@host:22 -i ~/.ssh/id_ed25519
-```
+打开后点“新建连接”，填写服务器地址和用户，保存后双击就能登录。
 
 ## 使用
 
@@ -97,7 +84,7 @@ Windows 上 Ctrl 加字母留给终端里的程序，Ctrl+C 仍然是中断命�
 - 监控读取 `/proc`，只支持 Linux 服务器。
 - 端口明细来自服务器上的 `ss` 命令，只含 TCP。不是 root 时，看不到其他用户的进程。Docker 用 iptables 转发的端口，连接数可能显示为 0。
 - 不支持 ssh-agent、跳板机、端口转发，也不读取 `~/.ssh/config`。
-- `bundle.sh` 默认用临时签名。重新编译后，系统会把它当成新程序，第一次读钥匙串时会再问一次。设置 `SHELLDECK_SIGN_IDENTITY` 为你的签名身份可以避免。
+- macOS 版用的是临时签名。更新版本后，系统会把它当成新程序，第一次读钥匙串时会再问一次。
 
 ## 代码结构
 
