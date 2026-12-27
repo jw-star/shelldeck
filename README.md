@@ -21,6 +21,8 @@ powershell -ExecutionPolicy Bypass -File scripts\bundle.ps1   # 生成 target\Sh
 
 压缩包里只有一个 `ShellDeck.exe`，解压后直接运行，不用安装运行库。
 
+没有 Windows 电脑也能拿到程序：每次推送到 `main`，GitHub Actions 都会编译一份。在仓库的 Actions 页面打开最近一次 Windows 运行，从底部的 Artifacts 下载 `ShellDeck-windows`（需要登录 GitHub）。
+
 开发时可以直接运行，也可以带上地址跳过连接管理器：
 
 ```bash
