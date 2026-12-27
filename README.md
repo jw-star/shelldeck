@@ -6,12 +6,12 @@ macOS（Apple Silicon）和 Windows 上的 SSH 客户端：多标签终端、SFT
 
 ## 下载和启动
 
-到 [Releases](https://github.com/jw-star/shelldeck/releases) 下载对应系统的压缩包。程序没有苹果或微软认证的签名，第一次打开会被系统拦下，按下面的步骤放行一次，以后就能直接打开。
+到 [Releases](https://github.com/jw-star/shelldeck/releases) 下载对应系统的安装包。程序没有苹果或微软认证的签名，第一次打开会被系统拦下，按下面的步骤放行一次，以后就能直接打开。
 
-**macOS 12 以上（Apple Silicon，不支持 Intel 芯片）**：文件名以 `macos-arm64.zip` 结尾
+**macOS 12 以上（Apple Silicon，不支持 Intel 芯片）**：文件名以 `macos-arm64.dmg` 结尾
 
-1. 双击解压，把 `ShellDeck.app` 拖进“应用程序”文件夹。
-2. 双击打开。看到无法验证的提示时，点“完成”，不要点“移到废纸篓”。
+1. 双击打开 dmg，把 ShellDeck 拖到旁边的 Applications（应用程序）文件夹上，然后推出 dmg。
+2. 从“应用程序”里打开 ShellDeck。看到无法验证的提示时，点“完成”，不要点“移到废纸篓”。
 3. 打开“系统设置 → 隐私与安全性”，往下找到 ShellDeck 的提示，点“仍要打开”，再输入开机密码确认。
 
 **Windows 10 以上（64 位）**：文件名以 `windows-x64.zip` 结尾
