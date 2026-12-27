@@ -19,7 +19,7 @@ use crate::ssh::{
 };
 
 const HISTORY: usize = 60;
-const COPIED_MARK: Duration = Duration::from_millis(1200);
+pub(super) const COPIED_MARK: Duration = Duration::from_millis(1200);
 const WARN_PERCENT: f32 = 75.;
 const ALARM_PERCENT: f32 = 90.;
 /// Below this the network graph would magnify noise.

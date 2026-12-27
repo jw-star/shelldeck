@@ -1,10 +1,10 @@
 //! The connection manager: groups, saved connections, double-click to connect.
 
-use std::{cell::Cell, collections::HashSet};
+use std::{cell::Cell, collections::HashSet, net::IpAddr};
 
 use gpui_kit::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding, Render, SharedString,
-    Subscription, Window, actions,
+    App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding, Render, SharedString,
+    Subscription, Task, Window, actions,
     component::{
         ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariant, ButtonVariants as _},
@@ -22,6 +22,7 @@ use super::{
     caption,
     editor::{self, SecretChange},
     notify_error,
+    vitals::COPIED_MARK,
 };
 use crate::{
     assets, secrets,
@@ -50,6 +51,8 @@ pub struct ConnectionsView {
     damaged: Option<String>,
     collapsed: HashSet<String>,
     selected: Option<String>,
+    /// The connection whose address was just copied, until its check mark goes.
+    copied: Option<(String, Task<()>)>,
     filter: Entity<InputState>,
     _filter_events: Subscription,
 }
@@ -79,6 +82,7 @@ impl ConnectionsView {
             damaged,
             collapsed: HashSet::new(),
             selected: None,
+            copied: None,
             filter,
             _filter_events: filter_events,
         }
@@ -132,6 +136,20 @@ impl ConnectionsView {
                 }
             });
         });
+    }
+
+    fn copy_host(&mut self, profile: Profile, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(profile.host));
+        let unmark = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPIED_MARK).await;
+            // The window may have been closed.
+            let _ = this.update(cx, |this, cx| {
+                this.copied = None;
+                cx.notify();
+            });
+        });
+        self.copied = Some((profile.id, unmark));
+        cx.notify();
     }
 
     /// The copy has no saved passwords. The login is asked for on connecting, the
@@ -270,7 +288,10 @@ impl ConnectionsView {
     fn render_profile(&self, profile: &Profile, cx: &Context<Self>) -> impl IntoElement + use<> {
         let selected = self.selected.as_deref() == Some(&profile.id);
         let muted = cx.theme().muted_foreground;
-        let (clicked, edited, menu_profile) = (profile.clone(), profile.clone(), profile.clone());
+        let is_copied = self.copied.as_ref().is_some_and(|(id, _)| *id == profile.id);
+        let copy_label = copy_label(&profile.host);
+        let (clicked, edited, copied, menu_profile) =
+            (profile.clone(), profile.clone(), profile.clone(), profile.clone());
         let view = cx.entity();
         h_flex()
             .id(SharedString::from(format!("profile-{}", profile.id)))
@@ -297,16 +318,33 @@ impl ConnectionsView {
             )
             .child(caption(if profile.key_file.is_some() { "私钥" } else { "密码" }, cx))
             .child(
-                div().invisible().group_hover("profile", |style| style.visible()).child(
-                    Button::new(SharedString::from(format!("edit-{}", profile.id)))
-                        .ghost()
-                        .xsmall()
-                        .label("编辑")
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.edit(Some(edited.clone()), String::new(), window, cx);
-                        })),
-                ),
+                h_flex()
+                    .gap_1()
+                    // The check mark stays when the mouse moves on.
+                    .when(!is_copied, |buttons| {
+                        buttons.invisible().group_hover("profile", |style| style.visible())
+                    })
+                    .child(
+                        Button::new(SharedString::from(format!("copy-{}", profile.id)))
+                            .ghost()
+                            .xsmall()
+                            .icon(if is_copied { IconName::Check } else { IconName::Copy })
+                            .tooltip(if is_copied { "已复制" } else { copy_label })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.copy_host(copied.clone(), cx);
+                            })),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!("edit-{}", profile.id)))
+                            .ghost()
+                            .xsmall()
+                            .label("编辑")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.edit(Some(edited.clone()), String::new(), window, cx);
+                            })),
+                    ),
             )
             .on_click(cx.listener(move |this, event: &gpui_kit::ClickEvent, _, cx| {
                 this.selected = Some(clicked.id.clone());
@@ -323,6 +361,7 @@ impl ConnectionsView {
                     })
                 };
                 menu.item(item("连接", |_, profile, _, cx| cx.emit(ConnectionsEvent::Connect(profile))))
+                    .item(item(copy_label, |this, profile, _, cx| this.copy_host(profile, cx)))
                     .item(item("编辑…", |this, profile, window, cx| {
                         this.edit(Some(profile), String::new(), window, cx);
                     }))
@@ -355,6 +394,10 @@ impl ConnectionsView {
 fn address(profile: &Profile) -> String {
     let port = if profile.port == 22 { String::new() } else { format!(":{}", profile.port) };
     format!("{}@{}{port}", profile.user, profile.host)
+}
+
+fn copy_label(host: &str) -> &'static str {
+    if host.parse::<IpAddr>().is_ok() { "复制 IP" } else { "复制域名" }
 }
 
 /// The keychain can block on a system prompt, so it is used off the main thread.
@@ -424,5 +467,17 @@ impl Render for ConnectionsView {
             .size_full()
             .bg(cx.theme().background)
             .child(div().size_full().child(content).overflow_y_scrollbar())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_copy_button_says_what_it_copies() {
+        assert_eq!(copy_label("10.0.0.1"), "复制 IP");
+        assert_eq!(copy_label("fe80::1"), "复制 IP");
+        assert_eq!(copy_label("db.example.com"), "复制域名");
     }
 }
