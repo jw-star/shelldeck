@@ -29,6 +29,17 @@ pub fn uptime(seconds: f64) -> String {
     }
 }
 
+/// How long ago something was.
+pub fn ago(seconds: u64) -> String {
+    let minutes = seconds / 60;
+    match (minutes / 1440, minutes / 60, minutes) {
+        (0, 0, 0) => "刚刚".into(),
+        (0, 0, minutes) => format!("{minutes} 分钟前"),
+        (0, hours, _) => format!("{hours} 小时前"),
+        (days, ..) => format!("{days} 天前"),
+    }
+}
+
 pub fn permissions(mode: u32) -> String {
     let kind = match mode & 0o170000 {
         0o040000 => 'd',
@@ -56,6 +67,15 @@ pub fn date(unix_seconds: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_past_is_told_in_one_unit() {
+        let texts = [59, 60, 3_599, 3_600, 86_399, 86_400, 3_000_000].map(ago);
+        assert_eq!(
+            texts,
+            ["刚刚", "1 分钟前", "59 分钟前", "1 小时前", "23 小时前", "1 天前", "34 天前"]
+        );
+    }
 
     #[test]
     fn sizes_keep_three_digits_at_most() {

@@ -5,6 +5,7 @@ pub mod assets;
 pub mod files;
 pub mod folders;
 pub mod preview;
+pub mod recent;
 pub mod secrets;
 pub mod settings;
 pub mod shortcuts;

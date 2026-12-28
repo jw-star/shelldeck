@@ -124,8 +124,14 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let (hosts, layout) = (self.hosts.clone(), self.layout.clone());
+        let id = profile.as_ref().map(|profile| profile.id.clone());
         let view = cx.new(|cx| SessionView::new(target, profile, hosts, layout, window, cx));
-        let changes = cx.subscribe(&view, |_, _, _: &SessionEvent, cx| cx.notify());
+        let changes = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
+            if let (SessionEvent::Connected, Some(id)) = (event, &id) {
+                this.connections.update(cx, |connections, cx| connections.connected(id, window, cx));
+            }
+            cx.notify();
+        });
         self.tabs.push(Tab { view, _changes: changes });
         self.select(self.tabs.len(), window, cx);
     }

@@ -50,6 +50,7 @@ const VITALS_WIDTH: Pixels = px(236.);
 
 pub enum SessionEvent {
     Changed,
+    Connected,
 }
 
 /// What the tab's dot shows.
@@ -375,6 +376,7 @@ impl SessionView {
         }
         let had_focus = self.is_focused(window, cx);
         self.set_phase(Phase::Connected(session), cx);
+        cx.emit(SessionEvent::Connected);
         // Do not pull the keyboard away from another tab.
         if had_focus {
             window.focus(&self.terminal.focus_handle(cx), cx);

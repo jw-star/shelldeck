@@ -1,5 +1,7 @@
 //! The connection manager: groups, saved connections, double-click to connect.
 
+mod recent;
+
 use std::{cell::Cell, collections::HashSet, net::IpAddr};
 
 use gpui_kit::{
@@ -18,6 +20,8 @@ use gpui_kit::{
     div, prelude::*, px, svg,
 };
 
+use recent::Recent;
+
 use super::{
     caption,
     editor::{self, SecretChange},
@@ -25,7 +29,7 @@ use super::{
     vitals::COPIED_MARK,
 };
 use crate::{
-    assets, secrets,
+    assets, files::data_dir, recent::RecentStore, secrets,
     shortcuts::{self, SECRET_STORE},
     ssh,
     store::{Book, Profile, Store, new_id},
@@ -51,6 +55,7 @@ pub struct ConnectionsView {
     damaged: Option<String>,
     collapsed: HashSet<String>,
     selected: Option<String>,
+    recent: Recent,
     /// The connection whose address was just copied, until its check mark goes.
     copied: Option<(String, Task<()>)>,
     filter: Entity<InputState>,
@@ -82,6 +87,7 @@ impl ConnectionsView {
             damaged,
             collapsed: HashSet::new(),
             selected: None,
+            recent: Recent::new(RecentStore::new(data_dir().join("recent.json"))),
             copied: None,
             filter,
             _filter_events: filter_events,
@@ -426,6 +432,9 @@ impl Render for ConnectionsView {
             self.book.groups.iter().cloned().chain(std::iter::once(String::new())).collect();
         let groups: Vec<_> = names.iter().filter_map(|group| self.render_group(group, cx)).collect();
         let is_empty = groups.is_empty();
+        // A search looks through all of them already.
+        let is_filtering = !self.filter.read(cx).value().trim().is_empty();
+        let recent = if is_filtering { None } else { self.render_recent(cx) };
         let content = v_flex()
             .w_full()
             .max_w(px(760.))
@@ -460,6 +469,7 @@ impl Render for ConnectionsView {
                     "连接配置文件无法读取（{error}）。修复或移走它之前，不会写入任何改动。"
                 ))
             }))
+            .children(recent)
             .children(groups)
             .when(is_empty, |page| page.child(self.render_empty(cx)));
         div()
