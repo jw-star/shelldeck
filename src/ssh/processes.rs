@@ -172,21 +172,30 @@ impl fmt::Display for EndError {
     }
 }
 
-/// Checks the name first, so a pid that was reused meanwhile is left alone.
-/// Then waits up to three seconds for the process to go; a zombie counts as gone.
-fn end_script(process: &ProcessId, signal: Signal, proc: &str) -> String {
+/// The start of a script about one process. It prints `gone` and leaves if the
+/// name is another one by now: the pid was reused meanwhile.
+pub(super) fn same_process(process: &ProcessId, proc: &str) -> String {
     let ProcessId { pid, name } = process;
     let name = name.replace('\'', r"'\''");
-    let signal = match signal {
-        Signal::Terminate => "TERM",
-        Signal::Kill => "KILL",
-    };
     format!(
         r#"LC_ALL=C; export LC_ALL
 name=
 {{ IFS= read -r name <{proc}/{pid}/comm; }} 2>/dev/null
 [ "$name" = '{name}' ] || {{ echo gone; exit; }}
-error=$(kill -{signal} {pid} 2>&1) || {{ echo "refused $error"; exit; }}
+"#
+    )
+}
+
+/// Waits up to three seconds for the process to go; a zombie counts as gone.
+fn end_script(process: &ProcessId, signal: Signal, proc: &str) -> String {
+    let pid = process.pid;
+    let check = same_process(process, proc);
+    let signal = match signal {
+        Signal::Terminate => "TERM",
+        Signal::Kill => "KILL",
+    };
+    format!(
+        r#"{check}error=$(kill -{signal} {pid} 2>&1) || {{ echo "refused $error"; exit; }}
 for try in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
   kill -0 {pid} 2>/dev/null || {{ echo ended; exit; }}
   grep -q '^State:.*Z' {proc}/{pid}/status 2>/dev/null && {{ echo ended; exit; }}

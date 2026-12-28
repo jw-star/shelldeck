@@ -1,7 +1,9 @@
 //! The tables behind the rail: one row per port or process, sorted by a click
-//! on a heading. Reads only while it is open, and can end processes.
+//! on a heading. Reads only while it is open, can end processes and show their
+//! environment.
 
 mod end;
+mod environment;
 mod ports;
 mod processes;
 
@@ -12,7 +14,7 @@ use gpui_kit::{
     FontWeight, IntoElement, KeyDownEvent, Pixels, Render, SharedString, Stateful, Task,
     UniformListScrollHandle, Window,
     component::{
-        ActiveTheme as _, IconName, Sizable as _,
+        ActiveTheme as _, IconName, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
         h_flex,
         menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
@@ -269,7 +271,7 @@ impl<R: Row> DetailView<R> {
             .on_click(cx.listener(move |this, _, _, cx| this.sort_by(column, cx)))
     }
 
-    fn render_row(&self, index: usize, cx: &Context<Self>) -> Option<AnyElement> {
+    fn render_row(&self, index: usize, is_covered: bool, cx: &Context<Self>) -> Option<AnyElement> {
         let row = self.rows.get(index)?;
         let muted = cx.theme().muted_foreground;
         let cells = R::COLUMNS.iter().map(|column| {
@@ -279,7 +281,8 @@ impl<R: Row> DetailView<R> {
                 .cell()
                 .when(is_quiet, |cell| cell.text_color(muted))
                 .child(text.clone());
-            if !is_long || text.is_empty() {
+            // Under a dialog, a tooltip would lie on top of it.
+            if !is_long || text.is_empty() || is_covered {
                 return cell.into_any_element();
             }
             cell.id(column.title())
@@ -297,9 +300,12 @@ impl<R: Row> DetailView<R> {
                 .icon(IconName::CircleX)
                 .tooltip("结束进程")
                 .on_click(cx.listener(move |this, _, window, cx| {
+                    // Not a click on the row as well.
+                    cx.stop_propagation();
                     this.ask_to_end(process.clone(), Signal::Terminate, window, cx);
                 }))
         });
+        let process = row.process().cloned();
         Some(
             table_row()
                 .id(("row", index))
@@ -307,6 +313,11 @@ impl<R: Row> DetailView<R> {
                 .text_size(px(12.5))
                 .when(is_ending, |row| row.opacity(0.45))
                 .hover(|style| style.bg(cx.theme().list_hover))
+                .when_some(process, |row, process| {
+                    row.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
+                        this.show_environment(process.clone(), window, cx);
+                    }))
+                })
                 .children(cells)
                 .child(div().flex_none().w(END_WIDTH).children(end))
                 .into_any_element(),
@@ -341,7 +352,15 @@ impl<R: Row> DetailView<R> {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
             })
         };
-        menu.item(end("结束进程…", Signal::Terminate))
+        let environment = {
+            let (view, process) = (view.clone(), process.clone());
+            PopupMenuItem::new("查看环境变量").on_click(move |_, window, cx| {
+                view.update(cx, |this, cx| this.show_environment(process.clone(), window, cx));
+            })
+        };
+        menu.item(environment)
+            .separator()
+            .item(end("结束进程…", Signal::Terminate))
             .item(end("强制结束…", Signal::Kill).danger())
             .separator()
             .item(copy("复制 PID", process.pid.to_string()))
@@ -380,8 +399,11 @@ impl<R: Row> DetailView<R> {
                             uniform_list(
                                 "details",
                                 self.rows.len(),
-                                cx.processor(|this, range: Range<usize>, _, cx| {
-                                    range.filter_map(|index| this.render_row(index, cx)).collect()
+                                cx.processor(|this, range: Range<usize>, window, cx| {
+                                    let is_covered = window.has_active_dialog(cx);
+                                    range
+                                        .filter_map(|index| this.render_row(index, is_covered, cx))
+                                        .collect()
                                 }),
                             )
                             .size_full()

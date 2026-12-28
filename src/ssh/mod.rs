@@ -2,6 +2,7 @@
 //! results from channels.
 
 pub mod client;
+pub mod environment;
 pub mod history;
 pub mod hostkeys;
 mod local_names;
