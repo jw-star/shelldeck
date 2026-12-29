@@ -6,6 +6,7 @@ pub mod cwd;
 pub mod environment;
 pub mod history;
 pub mod hostkeys;
+mod link;
 mod local_names;
 pub mod ports;
 pub mod probe;

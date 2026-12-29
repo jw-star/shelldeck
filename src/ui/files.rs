@@ -124,7 +124,7 @@ pub struct FilesView {
 pub enum FilesEvent {
     /// A command line that enters a folder.
     OpenInTerminal(String),
-    Preview { files: RemoteFiles, entry: Entry },
+    Preview(Entry),
 }
 
 impl EventEmitter<FilesEvent> for FilesView {}
@@ -259,7 +259,7 @@ impl FilesView {
         self.busy.get(path).copied().unwrap_or(false)
     }
 
-    fn remote(&self) -> Option<RemoteFiles> {
+    pub fn remote(&self) -> Option<RemoteFiles> {
         match &self.state {
             State::Ready(files) => Some(files.clone()),
             _ => None,
@@ -358,7 +358,7 @@ impl FilesView {
         self.address.update(cx, |address, cx| address.set_value(text, window, cx));
     }
 
-    fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.go_to(self.folder.clone(), window, cx);
     }
 
@@ -457,8 +457,8 @@ impl FilesView {
             self.go_to(entry.path.clone(), window, cx);
         } else if is_document(&entry.name.to_string_lossy()) {
             self.ask_open_outside(entry.clone(), window, cx);
-        } else if let Some(files) = self.remote() {
-            cx.emit(FilesEvent::Preview { files, entry: entry.clone() });
+        } else if self.remote().is_some() {
+            cx.emit(FilesEvent::Preview(entry.clone()));
         }
     }
 

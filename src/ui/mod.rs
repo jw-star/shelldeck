@@ -21,6 +21,7 @@ use gpui_kit::{App, Div, SharedString, Window, component::ActiveTheme as _, div,
 pub fn init(cx: &mut App) {
     connections::init(cx);
     files::init(cx);
+    preview::init(cx);
     workspace::init(cx);
 }
 
@@ -74,4 +75,16 @@ pub fn confirm(
                 true
             })
     });
+}
+
+/// Asks before unsaved changes to a file are lost.
+pub fn confirm_discard(
+    name: String,
+    window: &mut Window,
+    cx: &mut App,
+    on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+) {
+    let title = format!("“{name}”有没保存的修改");
+    let detail = "放弃后无法恢复。要保留的话，先取消，再点“保存”。";
+    confirm(title, detail.into(), Answer::Destroy("放弃修改"), window, cx, on_confirm);
 }

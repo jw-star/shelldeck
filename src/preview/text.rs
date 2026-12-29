@@ -1,6 +1,6 @@
 //! Turns bytes into text, whatever their encoding.
 
-use encoding_rs::{Encoding, GB18030, UTF_8};
+use encoding_rs::{Encoding, GB18030, UTF_8, UTF_16BE, UTF_16LE};
 
 use super::Part;
 
@@ -10,6 +10,40 @@ pub struct Text {
     pub encoding: &'static str,
     /// Some bytes made no sense and show as "�".
     pub is_damaged: bool,
+    /// How to write it back. None if that would change more than was edited.
+    pub format: Option<Format>,
+}
+
+/// What the text does not say about the bytes it came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Format {
+    encoding: &'static Encoding,
+    has_mark: bool,
+    /// Lines end like on Windows.
+    has_returns: bool,
+}
+
+impl Default for Format {
+    fn default() -> Self {
+        Self { encoding: UTF_8, has_mark: false, has_returns: false }
+    }
+}
+
+impl Format {
+    pub fn encode(self, text: &str) -> Vec<u8> {
+        let lines = text.replace("\r\n", "\n").replace('\r', "\n");
+        let text = if self.has_returns { lines.replace('\n', "\r\n") } else { lines };
+        // The library has no encoder for UTF-16.
+        let units = |convert: fn(u16) -> [u8; 2]| text.encode_utf16().flat_map(convert).collect();
+        let (mark, bytes): (&[u8], Vec<u8>) = match self.encoding {
+            encoding if encoding == UTF_8 => (b"\xef\xbb\xbf", text.into_bytes()),
+            encoding if encoding == UTF_16LE => (b"\xff\xfe", units(u16::to_le_bytes)),
+            encoding if encoding == UTF_16BE => (b"\xfe\xff", units(u16::to_be_bytes)),
+            // Has every character there is.
+            encoding => (b"", encoding.encode(&text).0.into_owned()),
+        };
+        if self.has_mark { [mark, &bytes].concat() } else { bytes }
+    }
 }
 
 /// Binary files have zero bytes, or many control characters.
@@ -24,8 +58,11 @@ pub fn is_text(bytes: &[u8]) -> bool {
 impl Text {
     /// `part` says at which end the bytes may stop in the middle of a line.
     pub fn decode(bytes: &[u8], part: Part) -> Self {
-        let (text, encoding, is_damaged) = decode(whole_lines(bytes, part));
-        Self { text: clean(&text), encoding, is_damaged }
+        let (raw, format, is_damaged) = decode(whole_lines(bytes, part));
+        let text = clean(&raw);
+        let encoding = if format.encoding == GB18030 { "GBK" } else { format.encoding.name() };
+        let format = Some(format).filter(|format| part == Part::All && format.encode(&text) == bytes);
+        Self { text, encoding, is_damaged, format }
     }
 }
 
@@ -40,20 +77,21 @@ fn whole_lines(bytes: &[u8], part: Part) -> &[u8] {
     }
 }
 
-fn decode(bytes: &[u8]) -> (String, &'static str, bool) {
-    if let Some((encoding, skip)) = Encoding::for_bom(bytes) {
-        let (text, is_damaged) = encoding.decode_without_bom_handling(&bytes[skip..]);
-        return (text.into_owned(), encoding.name(), is_damaged);
+fn decode(bytes: &[u8]) -> (String, Format, bool) {
+    let mark = Encoding::for_bom(bytes);
+    let (encoding, skip) = mark.unwrap_or((UTF_8, 0));
+    let format = |encoding, text: &str| {
+        Format { encoding, has_mark: mark.is_some(), has_returns: text.contains("\r\n") }
+    };
+    let (text, is_damaged) = encoding.decode_without_bom_handling(&bytes[skip..]);
+    if is_damaged && mark.is_none() {
+        // Includes GBK and GB2312. Random bytes hardly ever pass for it.
+        let (text, is_damaged) = GB18030.decode_without_bom_handling(bytes);
+        if !is_damaged {
+            return (text.to_string(), format(GB18030, &text), false);
+        }
     }
-    if let Ok(text) = std::str::from_utf8(bytes) {
-        return (text.to_owned(), UTF_8.name(), false);
-    }
-    // Includes GBK and GB2312. Random bytes hardly ever pass for it.
-    let (text, is_damaged) = GB18030.decode_without_bom_handling(bytes);
-    if !is_damaged {
-        return (text.into_owned(), "GBK", false);
-    }
-    (String::from_utf8_lossy(bytes).into_owned(), UTF_8.name(), true)
+    (text.to_string(), format(encoding, &text), is_damaged)
 }
 
 /// Leaves out what a terminal would not show: colors and carriage returns.
@@ -96,35 +134,16 @@ pub fn is_log(name: &str) -> bool {
     matches!(name.as_str(), "syslog" | "messages" | "secure" | "dmesg") || parts.any(|part| matches!(part, "log" | "out"))
 }
 
-/// The grammar for coloring, or "text" for none.
-pub fn language(name: &str, text: &str) -> &'static str {
-    let name = name.to_lowercase();
-    let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
-    match extension {
-        "json" | "jsonl" | "map" => "json",
-        "yaml" | "yml" => "yaml",
-        "toml" => "toml",
-        "sh" | "bash" | "zsh" | "env" | "bashrc" | "zshrc" | "profile" | "bash_profile" | "bash_aliases" => "bash",
-        "py" => "python",
-        "js" | "mjs" | "cjs" | "jsx" => "javascript",
-        _ => script(text.lines().next().unwrap_or_default()),
-    }
-}
-
-/// The language of a script without an extension, from its `#!` line.
-fn script(first_line: &str) -> &'static str {
-    let Some(interpreter) = first_line.strip_prefix("#!") else {
-        return "text";
-    };
-    let mut words = interpreter.split(['/', ' ']).rev().filter(|word| !word.is_empty() && !word.starts_with('-'));
-    words
-        .find_map(|word| match word.trim_end_matches(|character: char| character.is_ascii_digit() || character == '.') {
-            "sh" | "bash" | "zsh" | "dash" | "ksh" => Some("bash"),
-            "python" => Some("python"),
-            "node" => Some("javascript"),
-            _ => None,
-        })
-        .unwrap_or("text")
+/// Spaces per step of indentation, and whether they are tabs instead.
+pub fn indentation(text: &str) -> Option<(usize, bool)> {
+    const TAB_WIDTH: usize = 4;
+    text.lines().find_map(|line| {
+        if line.starts_with('\t') {
+            return Some((TAB_WIDTH, true));
+        }
+        let spaces = line.len() - line.trim_start_matches(' ').len();
+        (spaces < line.len() && matches!(spaces, 2 | 4 | 8)).then_some((spaces, false))
+    })
 }
 
 #[cfg(test)]
@@ -183,11 +202,41 @@ mod tests {
     }
 
     #[test]
-    fn languages_come_from_the_name_or_the_first_line() {
-        assert_eq!(language("Config.YML", ""), "yaml");
-        assert_eq!(language(".bashrc", ""), "bash");
-        assert_eq!(language("deploy", "#!/usr/bin/env -S python3.12 -u\n"), "python");
-        assert_eq!(language("run", "#!/bin/sh -e\n"), "bash");
-        assert_eq!(language("Dockerfile", "FROM node\n"), "text");
+    fn what_was_not_edited_is_written_as_it_was() {
+        let (gbk, _, _) = encoding_rs::GBK.encode("端口\n注释\n");
+        for bytes in [
+            b"".as_slice(), b"a\nb", b"a\r\nb\r\n", "中文\n".as_bytes(), &gbk, b"\xef\xbb\xbfa\n",
+            b"\xff\xfea\0\r\0\n\0", b"\xfe\xff\0a\0\n",
+        ] {
+            let text = Text::decode(bytes, Part::All);
+            let format = text.format.unwrap_or_else(|| panic!("{bytes:?}"));
+            assert_eq!(format.encode(&text.text), bytes);
+        }
+    }
+
+    #[test]
+    fn edits_keep_the_encoding_and_line_endings() {
+        let (gbk, _, _) = encoding_rs::GBK.encode("端口\r\n");
+        let format = Text::decode(&gbk, Part::All).format.unwrap();
+        // Pasted lines bring their own endings.
+        let (expected, _, _) = encoding_rs::GBK.encode("端口\r\n注释\r\n");
+        assert_eq!(format.encode("端口\n注释\r\n"), &*expected);
+        assert_eq!(Format::default().encode("a\r\nb\rc"), b"a\nb\nc");
+    }
+
+    #[test]
+    fn what_cannot_be_written_back_exactly_is_not_for_editing() {
+        for bytes in [b"\x1b[31mred\x1b[0m".as_slice(), b"a\r\nb\n", b"10%\r20%\n", b"ok \xff\xff ok"] {
+            assert_eq!(Text::decode(bytes, Part::All).format, None, "{bytes:?}");
+        }
+        assert_eq!(Text::decode(b"a\nb\n", Part::Start).format, None);
+    }
+
+    #[test]
+    fn indentation_follows_the_file() {
+        assert_eq!(indentation("a:\n  b: 1\n    c"), Some((2, false)));
+        assert_eq!(indentation("/*\n * x\n */\nf {\n    y\n"), Some((4, false)));
+        assert_eq!(indentation("all:\n\tcc a.c\n"), Some((4, true)));
+        assert_eq!(indentation("a\n  \nb"), None);
     }
 }

@@ -62,6 +62,9 @@ pub const ZOOM_IN_SHIFTED: Shortcut = shortcut("cmd-+", "⌘+", "ctrl-+", "Ctrl+
 pub const ZOOM_OUT: Shortcut = shortcut("cmd--", "⌘−", "ctrl--", "Ctrl+-");
 pub const ZOOM_RESET: Shortcut = shortcut("cmd-0", "⌘0", "ctrl-0", "Ctrl+0");
 
+/// Works only in a preview, where there is no shell either.
+pub const SAVE: Shortcut = shortcut("cmd-s", "⌘S", "ctrl-s", "Ctrl+S");
+
 /// These work only in the file list, where there is no shell to disturb.
 pub const FILE_RENAME: Shortcut = shortcut("enter", "↩", "f2", "F2");
 pub const FILE_OPEN: Shortcut = shortcut("cmd-down", "⌘↓", "enter", "回车");

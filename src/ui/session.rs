@@ -3,7 +3,7 @@
 
 use futures::{StreamExt as _, channel::mpsc};
 use gpui_kit::{
-    AnyView, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, SharedString, Subscription, Task,
+    AnyElement, AnyView, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, SharedString, Subscription, Task,
     Window,
     component::{
         ActiveTheme as _, IconName, Sizable as _,
@@ -25,6 +25,7 @@ use super::{
     files::{FilesEvent, FilesView},
     layout::Layout,
     caption, notify_error,
+    preview::PreviewView,
     search_bar::SearchBar,
     vitals::{VitalsEvent, VitalsView},
 };
@@ -45,6 +46,7 @@ use crate::{
 };
 
 mod center;
+mod silence;
 
 const VITALS_WIDTH: Pixels = px(236.);
 
@@ -76,6 +78,7 @@ struct OpenDetails {
     /// `None` for a file.
     details: Option<Details>,
     view: AnyView,
+    preview: Option<Entity<PreviewView>>,
     focus_handle: FocusHandle,
     _closed: Subscription,
 }
@@ -98,6 +101,8 @@ pub struct SessionView {
     /// The keychain had a secret for this connection attempt.
     had_saved_secret: bool,
     connecting: Option<Task<()>>,
+    /// Looks out for a network that has stopped answering.
+    watch: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -134,13 +139,18 @@ impl SessionView {
             cx.subscribe_in(&terminal, window, Self::on_terminal_event),
             cx.subscribe_in(&files, window, |this, _, event, window, cx| match event {
                 FilesEvent::OpenInTerminal(command) => {
-                    this.close_details(cx);
-                    if this.enter_command(command, true, window, cx) {
-                        this.focus_terminal(window, cx);
-                    }
+                    let command = command.clone();
+                    this.leave_details(window, cx, move |this, window, cx| {
+                        if this.enter_command(&command, true, window, cx) {
+                            this.focus_terminal(window, cx);
+                        }
+                    });
                 }
-                FilesEvent::Preview { files, entry } => {
-                    this.open_preview(files.clone(), entry.clone(), window, cx);
+                FilesEvent::Preview(entry) => {
+                    let entry = entry.clone();
+                    this.leave_details(window, cx, move |this, window, cx| {
+                        this.open_preview(entry.clone(), window, cx);
+                    });
                 }
             }),
             cx.subscribe_in(&bar, window, Self::on_bar_event),
@@ -165,6 +175,7 @@ impl SessionView {
             remember: false,
             had_saved_secret: false,
             connecting: None,
+            watch: None,
             _subscriptions: subscriptions,
         };
         this.connect(window, cx);
@@ -241,23 +252,28 @@ impl SessionView {
 
     /// Opens the history popup. It hangs on the bar, so that has to be there.
     pub fn toggle_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_details(cx);
-        if !self.layout.read(cx).show_bar {
-            self.layout.update(cx, |layout, cx| layout.toggle_bar(cx));
-        }
-        self.bar.update(cx, |bar, cx| bar.toggle_history(window, cx));
+        self.leave_details(window, cx, |this, window, cx| {
+            if !this.layout.read(cx).show_bar {
+                this.layout.update(cx, |layout, cx| layout.toggle_bar(cx));
+            }
+            this.bar.update(cx, |bar, cx| bar.toggle_history(window, cx));
+        });
     }
 
     pub fn toggle_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_details(cx);
-        if self.layout.read(cx).show_bar {
-            self.focus_terminal(window, cx);
-        }
-        self.layout.update(cx, |layout, cx| layout.toggle_bar(cx));
+        self.leave_details(window, cx, |this, window, cx| {
+            if this.layout.read(cx).show_bar {
+                this.focus_terminal(window, cx);
+            }
+            this.layout.update(cx, |layout, cx| layout.toggle_bar(cx));
+        });
     }
 
     pub fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_details(cx);
+        self.leave_details(window, cx, Self::show_search);
+    }
+
+    fn show_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.search.is_none() {
             let search = cx.new(|cx| SearchBar::new(self.terminal.clone(), window, cx));
             let closed =
@@ -374,8 +390,10 @@ impl SessionView {
         {
             store_secret(profile.id.clone(), SecretChange::Set(secret.clone()), window, cx);
         }
-        let had_focus = self.is_focused(window, cx);
+        // A file that is still open has the focus already.
+        let had_focus = self.is_focused(window, cx) && self.details.is_none();
         self.set_phase(Phase::Connected(session), cx);
+        self.watch_silence(cx);
         cx.emit(SessionEvent::Connected);
         // Do not pull the keyboard away from another tab.
         if had_focus {
@@ -470,25 +488,30 @@ impl SessionView {
                     ShellOutput::Exited { status: None } => "会话已被信号终止".to_owned(),
                     _ => "连接已断开".to_owned(),
                 };
-                self.terminal.update(cx, |terminal, cx| terminal.print_notice(&notice, cx));
-                self.disconnect();
-                // The offer to reconnect is in the terminal.
-                if self.details.is_some() {
-                    let had_focus = self.is_focused(window, cx);
-                    self.close_details(cx);
-                    if had_focus {
-                        self.focus_terminal(window, cx);
-                    }
-                }
-                self.vitals.update(cx, |vitals, cx| vitals.detach(cx));
-                self.files.update(cx, |files, cx| files.detach(cx));
-                self.bar.update(cx, |bar, cx| bar.detach(cx));
-                self.set_phase(Phase::Ended, cx);
+                self.end(&notice, window, cx);
             }
         }
     }
 
-    fn render_overlay(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+    /// The shell is gone, or not worth waiting for.
+    fn end(&mut self, notice: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.terminal.update(cx, |terminal, cx| terminal.print_notice(notice, cx));
+        self.disconnect();
+        // Unsaved changes can be saved after reconnecting.
+        if self.details.is_some() && self.unsaved(cx).is_none() {
+            let had_focus = self.is_focused(window, cx);
+            self.close_details(cx);
+            if had_focus {
+                self.focus_terminal(window, cx);
+            }
+        }
+        self.vitals.update(cx, |vitals, cx| vitals.detach(cx));
+        self.files.update(cx, |files, cx| files.detach(cx));
+        self.bar.update(cx, |bar, cx| bar.detach(cx));
+        self.set_phase(Phase::Ended, cx);
+    }
+
+    fn render_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let card = v_flex()
             .w(px(460.))
             .gap_3()
@@ -507,7 +530,7 @@ impl SessionView {
                 .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
         };
         let card = match &self.phase {
-            Phase::Connected(_) => return None,
+            Phase::Connected(session) => return self.render_silence(session, cx),
             Phase::Connecting => card
                 .child(heading(format!("正在连接 {}…", self.address())))
                 .child(h_flex().justify_end().child(cancel(cx))),
@@ -597,6 +620,9 @@ impl SessionView {
 impl Render for SessionView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let overlay = self.render_overlay(cx);
+        // Over an open file as well, for reconnecting.
+        let (overlay, details_overlay) =
+            if self.details.is_some() { (None, overlay) } else { (overlay, None) };
         let show_bar = self.layout.read(cx).show_bar;
         let screen = div()
             .relative()
@@ -625,7 +651,7 @@ impl Render for SessionView {
             // A text field takes the search shortcut for itself.
             .on_action(cx.listener(|this, _: &Search, window, cx| this.open_search(window, cx)))
             .map(|center| match details {
-                Some(details) => center.child(details),
+                Some(details) => center.relative().child(details).children(details_overlay),
                 None => center
                     .child(screen)
                     .when(show_bar, |center| center.child(self.bar.clone())),

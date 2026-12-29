@@ -194,6 +194,12 @@ impl TerminalView {
         cx.notify();
     }
 
+    /// Lets go of the shell without waiting for its end.
+    pub fn detach(&mut self) {
+        self.input = None;
+        self.pump = None;
+    }
+
     /// Text shown by ShellDeck itself, between shells.
     pub fn print_notice(&mut self, text: &str, cx: &mut Context<Self>) {
         // Leave full-screen mode, restore the cursor and stop mouse reports:

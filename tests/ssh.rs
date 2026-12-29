@@ -82,12 +82,26 @@ impl Sshd {
         Self { dir, port, child }
     }
 
+    /// Its file server ends when a file gets larger than a few blocks.
+    fn start_with_fragile_files() -> Self {
+        let mut sshd = Self::start();
+        sshd.child.kill().unwrap();
+        sshd.child.wait().unwrap();
+        let limited = "trap '' XFSZ; ulimit -f 8; exec /usr/libexec/sftp-server";
+        sshd.child = Self::spawn_with(sshd.dir.path(), sshd.port, limited);
+        sshd
+    }
+
     fn spawn(dir: &Path, port: u16) -> Child {
+        Self::spawn_with(dir, port, "/usr/libexec/sftp-server")
+    }
+
+    fn spawn_with(dir: &Path, port: u16, sftp: &str) -> Child {
         let dir_text = dir.display();
         let config = format!(
             "Port {port}\nListenAddress 127.0.0.1\nHostKey {dir_text}/host\nPidFile none\n\
              AuthorizedKeysFile {dir_text}/authorized_keys\nStrictModes no\nUsePAM no\n\
-             PasswordAuthentication no\nSubsystem sftp /usr/libexec/sftp-server\n"
+             PasswordAuthentication no\nSubsystem sftp {sftp}\n"
         );
         std::fs::write(dir.join("config"), config).unwrap();
         let child = Command::new("/usr/sbin/sshd")
@@ -581,6 +595,49 @@ async fn listing_names_the_owners() {
         let owner = entry.owner.unwrap();
         assert_eq!(format!("{}/{}", owner.user, owner.group), expected.trim());
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn saving_replaces_only_what_was_read() {
+    let sshd = Sshd::start();
+    let files = sshd.session().await.open_files().await.unwrap();
+    let root = TempDir::new().unwrap();
+    let (path, link) = (root.path().join("app.conf"), root.path().join("link"));
+    std::fs::write(&path, "port = 1\nmore\n").unwrap();
+    std::fs::set_permissions(&path, PermissionsExt::from_mode(0o640)).unwrap();
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    let old = b"port = 1\nmore\n".to_vec();
+    files.replace(remote(&link), Some(old.clone()), b"port = 2\n".to_vec()).await.unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"port = 2\n");
+    assert!(link.is_symlink());
+    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o640);
+
+    let clash = files.replace(remote(&path), Some(old.clone()), b"mine".to_vec()).await;
+    assert!(matches!(clash, Err(FileError::Changed)));
+    assert_eq!(std::fs::read(&path).unwrap(), b"port = 2\n");
+    files.replace(remote(&path), None, b"mine".to_vec()).await.unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"mine");
+
+    std::fs::remove_file(&path).unwrap();
+    let gone = files.replace(remote(&path), Some(b"mine".to_vec()), b"new".to_vec()).await;
+    assert!(matches!(gone, Err(FileError::Changed)) && !path.exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_save_says_what_became_of_the_file() {
+    let sshd = Sshd::start_with_fragile_files();
+    let files = sshd.session().await.open_files().await.unwrap();
+    let root = TempDir::new().unwrap();
+    let path = root.path().join("app.conf");
+    std::fs::write(&path, "old").unwrap();
+    std::fs::set_permissions(&path, PermissionsExt::from_mode(0o400)).unwrap();
+    let refused = files.replace(remote(&path), None, b"new".to_vec()).await;
+    assert!(matches!(refused, Err(FileError::Remote(_))));
+    assert_eq!(std::fs::read(&path).unwrap(), b"old");
+
+    std::fs::set_permissions(&path, PermissionsExt::from_mode(0o600)).unwrap();
+    let broken = files.replace(remote(&path), Some(b"old".to_vec()), vec![b'x'; 100_000]).await;
+    assert!(matches!(broken, Err(FileError::Unfinished(_))), "{broken:?}");
 }
 
 /// Accepts "secret", by password or as a keyboard-interactive answer.

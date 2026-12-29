@@ -7,10 +7,7 @@ rust-version = "1.101"
 description = "A native SSH workspace for macOS and Windows: terminals, files and live server vitals."
 
 [dependencies]
-gpui-kit = { version = "1.1", features = [
-    "tree-sitter", "tree-sitter-bash", "tree-sitter-javascript", "tree-sitter-python",
-    "tree-sitter-toml", "tree-sitter-yaml",
-] }
+gpui-kit = { version = "1.1", features = ["syntect"] }
 alacritty_terminal = "0.26"
 russh = { version = "0.67", default-features = false, features = [
     "ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-ecdh",
@@ -35,7 +32,7 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
 objc2-core-services = { version = "0.3", default-features = false, features = ["std", "LaunchServices", "LSConstants", "LSInfo"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_UI_Shell"] }
+windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock", "Win32_UI_Shell"] }
 
 [build-dependencies]
 embed-resource = "3"
@@ -56,4 +53,6 @@ lto = "thin"
 strip = true
 
 [dev-dependencies]
+# The languages behind the "syntect" feature.
+two-face = { version = "0.4", default-features = false, features = ["syntect-fancy"] }
 tokio = { version = "1", features = ["test-util"] }

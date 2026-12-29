@@ -12,12 +12,11 @@ use tokio::net::TcpStream;
 
 use super::{
     hostkeys::{HostKeyStore, Verdict, fingerprint},
+    link::{self, Heard, Link},
     proxy::{Proxy, ProxyError},
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(20);
-const KEEPALIVE_MAX: usize = 3;
 const MAX_SECRET_ATTEMPTS: usize = 3;
 
 /// A password or passphrase. Never printed.
@@ -207,6 +206,7 @@ pub struct Session {
     /// The secret that worked, if one was needed.
     pub secret: Option<Secret>,
     pub address: ServerAddress,
+    heard: Heard,
 }
 
 /// Where the server is, as far as we can tell.
@@ -218,6 +218,12 @@ pub enum ServerAddress {
 }
 
 impl Session {
+    /// How long the server has been silent, if that is not normal. The
+    /// connection goes on by itself once the network is back.
+    pub fn silence(&self) -> Option<Duration> {
+        self.heard.silence()
+    }
+
     pub fn is_closed(&self) -> bool {
         self.handle.is_closed()
     }
@@ -238,6 +244,7 @@ pub async fn connect(
 ) -> Result<Session, ConnectError> {
     let config = Arc::new(client_config(&target, &hosts)?);
     let (socket, address) = open_socket(&target).await?;
+    let (socket, heard) = Link::new(socket);
     let handler = Handler {
         host: target.host.clone(),
         port: target.port,
@@ -253,7 +260,7 @@ pub async fn connect(
             login_with_key(&mut handle, &target, path.clone(), &prompts).await?
         }
     };
-    Ok(Session { handle: Arc::new(handle), secret, address })
+    Ok(Session { handle: Arc::new(handle), secret, address, heard })
 }
 
 /// A proxy that gives up after saying yes looks like a server that hangs up.
@@ -290,6 +297,7 @@ async fn open_socket(target: &Target) -> Result<(TcpStream, ServerAddress), Conn
         }
     };
     socket.set_nodelay(true).map_err(ConnectError::Unreachable)?;
+    link::be_patient(&socket).map_err(ConnectError::Unreachable)?;
     Ok((socket, address))
 }
 
@@ -298,8 +306,8 @@ fn client_config(target: &Target, hosts: &HostKeyStore) -> Result<client::Config
         .known_keys(&target.host, target.port)
         .map_err(ConnectError::HostKeyStore)?;
     let mut config = client::Config::default();
-    config.keepalive_interval = Some(KEEPALIVE_INTERVAL);
-    config.keepalive_max = KEEPALIVE_MAX;
+    config.keepalive_interval = Some(link::KEEPALIVE_INTERVAL);
+    config.keepalive_max = link::KEEPALIVE_MAX;
     // Ask first for the key type on record, so a server that holds several
     // keys keeps presenting the one the user confirmed.
     let mut order = config.preferred.key.to_vec();

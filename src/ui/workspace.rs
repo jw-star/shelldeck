@@ -12,6 +12,7 @@ use gpui_kit::{
 };
 
 use super::{
+    confirm_discard,
     connections::{ConnectionsEvent, ConnectionsView, NewConnection},
     layout::Layout,
     session::{SessionEvent, SessionView, Status},
@@ -31,7 +32,7 @@ actions!(
     workspace,
     [
         CloseTab, ShowConnections, NextTab, PreviousTab, ToggleVitals, ToggleFiles, ToggleHistory,
-        ToggleBar, ToggleFullScreen, FindInTerminal
+        ToggleBar, ToggleFullScreen, FindInTerminal, Quit
     ]
 );
 
@@ -106,6 +107,30 @@ impl Workspace {
                 this.layout.update(cx, |layout, cx| layout.window_changed(window, cx));
             }),
         ];
+        let view = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            // Without the view there is nothing to lose.
+            view.update(cx, |this, cx| {
+                this.leave_all(window, cx, |window, _| window.remove_window());
+            })
+            .is_err()
+        });
+        // Not on the element, which gets no keys while a dialog is open.
+        let view = cx.weak_entity();
+        let handle = window.window_handle();
+        App::on_action(cx, move |_: &Quit, cx| {
+            let view = view.clone();
+            // The window is busy with the key right now.
+            cx.defer(move |cx| {
+                let asked = handle.update(cx, |_, window, cx| {
+                    view.update(cx, |this: &mut Self, cx| this.leave_all(window, cx, |_, cx| cx.quit()))
+                });
+                // Without the window there is nothing to lose.
+                if !matches!(asked, Ok(Ok(()))) {
+                    cx.quit();
+                }
+            });
+        });
         let mut this = Self {
             connections,
             hosts,
@@ -166,6 +191,51 @@ impl Workspace {
         self.select((self.active + by) % (self.tabs.len() + 1), window, cx);
     }
 
+    /// Closes a tab, after asking if a file in it has unsaved changes.
+    fn ask_close(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = index.checked_sub(1).and_then(|tab| self.tabs.get(tab)) else {
+            return;
+        };
+        let Some(name) = tab.view.read(cx).unsaved(cx) else {
+            return self.close(index, window, cx);
+        };
+        let session = tab.view.clone();
+        self.select(index, window, cx);
+        let view = cx.weak_entity();
+        confirm_discard(name, window, cx, move |window, cx| {
+            // The window may be gone, and the tab may have moved.
+            let _ = view.update(cx, |this, cx| {
+                if let Some(tab) = this.tabs.iter().position(|tab| tab.view == session) {
+                    this.close(tab + 1, window, cx);
+                }
+            });
+        });
+    }
+
+    /// Does what ends all sessions, after asking if there are unsaved changes.
+    fn leave_all(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        leave: impl Fn(&mut Window, &mut App) + 'static,
+    ) {
+        let unsaved: Vec<(usize, String)> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter_map(|(index, tab)| Some((index + 1, tab.view.read(cx).unsaved(cx)?)))
+            .collect();
+        let Some((index, _)) = unsaved.first() else {
+            return leave(window, cx);
+        };
+        // One question at a time.
+        if !window.has_active_dialog(cx) {
+            self.select(*index, window, cx);
+            let names: Vec<String> = unsaved.into_iter().map(|(_, name)| name).collect();
+            confirm_discard(names.join("”、“"), window, cx, leave);
+        }
+    }
+
     /// Dropping the view disconnects it.
     fn close(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = index.checked_sub(1).filter(|tab| *tab < self.tabs.len()) else {
@@ -184,7 +254,7 @@ impl Workspace {
         } else if self.active == 0 && self.tabs.is_empty() {
             window.remove_window();
         } else {
-            self.close(self.active, window, cx);
+            self.ask_close(self.active, window, cx);
         }
     }
 
@@ -243,13 +313,13 @@ impl Workspace {
                             .tooltip(shortcuts::CLOSE_TAB.tip("关闭"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                this.close(index, window, cx);
+                                this.ask_close(index, window, cx);
                             })),
                     ),
             )
             .on_mouse_down(
                 MouseButton::Middle,
-                cx.listener(move |this, _, window, cx| this.close(index, window, cx)),
+                cx.listener(move |this, _, window, cx| this.ask_close(index, window, cx)),
             )
     }
 

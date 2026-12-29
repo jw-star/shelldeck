@@ -2,7 +2,7 @@
 
 use gpui_kit::{
     App, Bounds, KeyBinding, Menu, MenuItem, OsAction, WindowBounds, WindowOptions, actions,
-    component::{TitleBar, input},
+    component::{TitleBar, input, set_locale},
     prelude::*,
     px, size,
 };
@@ -18,13 +18,13 @@ use crate::{
         self, connections::NewConnection,
         session::parse_address,
         workspace::{
-            CloseTab, FindInTerminal, NextTab, PreviousTab, ShowConnections, ToggleBar, ToggleFiles,
+            CloseTab, FindInTerminal, NextTab, PreviousTab, Quit, ShowConnections, ToggleBar, ToggleFiles,
             ToggleFullScreen, ToggleHistory, ToggleVitals, Workspace,
         },
     },
 };
 
-actions!(shelldeck, [Quit, HideApp]);
+actions!(shelldeck, [HideApp]);
 
 const USAGE: &str = "usage: shelldeck [[user@]host[:port] [-i private_key]]";
 
@@ -49,6 +49,8 @@ pub fn run() {
     };
     gpui_kit::application().with_assets(AppAssets).run(move |cx: &mut App| {
         gpui_kit::init(cx);
+        // For what the library writes itself, such as "replace".
+        set_locale("zh-CN");
         term::view::init(cx);
         ui::init(cx);
         themes::init(SettingsStore::new(files::data_dir().join("settings.json")), cx);
@@ -57,7 +59,6 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             KeyBinding::new("cmd-h", HideApp, None),
         ]);
-        cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &HideApp, cx| cx.hide());
         cx.set_menus(menus());
         // There is only one window, and nothing to do without it.

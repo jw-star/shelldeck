@@ -7,6 +7,8 @@ use gpui_kit::{AssetSource, SharedString, assets::Assets};
 pub const MARK: &str = "shelldeck/mark.svg";
 pub const FOLDER_HISTORY: &str = "shelldeck/folder-history.svg";
 pub const FOLDER_TERMINAL: &str = "shelldeck/folder-terminal.svg";
+pub const SCROLL_START: &str = "shelldeck/scroll-start.svg";
+pub const SCROLL_END: &str = "shelldeck/scroll-end.svg";
 pub const TRANSFER: &str = "shelldeck/transfer.svg";
 
 pub struct AppAssets;
@@ -17,6 +19,8 @@ impl AssetSource for AppAssets {
             MARK => include_bytes!("../assets/mark.svg"),
             FOLDER_HISTORY => include_bytes!("../assets/folder-history.svg"),
             FOLDER_TERMINAL => include_bytes!("../assets/folder-terminal.svg"),
+            SCROLL_START => include_bytes!("../assets/scroll-start.svg"),
+            SCROLL_END => include_bytes!("../assets/scroll-end.svg"),
             TRANSFER => include_bytes!("../assets/transfer.svg"),
             _ => return Assets.load(path),
         };

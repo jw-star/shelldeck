@@ -1,10 +1,12 @@
 //! Finds out whether a remote file is text, from its bytes rather than its
 //! name, and prepares it for showing. Nothing here touches the disk.
 
+mod language;
 mod text;
 
 use crate::ssh::sftp::{FileError, RemoteFiles, RemotePath, file_name};
-pub use text::{Text, language};
+pub use language::language;
+pub use text::{Format, Text, indentation};
 
 /// Of a longer text only a part is read.
 pub const TEXT_LIMIT: u64 = 2 * 1024 * 1024;
@@ -24,6 +26,8 @@ pub struct Preview {
     pub size: u64,
     pub text: Text,
     pub part: Part,
+    /// What the text was made of, to tell later whether the file has changed.
+    pub bytes: Vec<u8>,
 }
 
 /// Fails with [`FileError::NotText`] for anything else.
@@ -47,7 +51,8 @@ pub async fn load(files: RemoteFiles, path: RemotePath) -> Result<Preview, FileE
     if !text::is_text(&bytes) {
         return Err(FileError::NotText);
     }
-    Ok(Preview { size: size.max(bytes.len() as u64), text: Text::decode(&bytes, part), part })
+    let text = Text::decode(&bytes, part);
+    Ok(Preview { size: size.max(bytes.len() as u64), text, part, bytes })
 }
 
 /// Fails unless the file looks like text.

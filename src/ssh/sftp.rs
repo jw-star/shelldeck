@@ -27,11 +27,13 @@ use tokio::{
 
 use super::{
     client::{ConnectError, Session},
+    link::PATIENCE,
     local_names::{LocalNames, local_name},
 };
 
 mod listing;
 mod reader;
+mod save;
 mod slots;
 
 pub use listing::Owner;
@@ -41,7 +43,6 @@ use slots::Slots;
 /// Keeps the server's bytes: names are not always UTF-8.
 pub type RemotePath = russh_sftp::protocol::SftpString;
 
-const REQUEST_TIMEOUT_SECONDS: u64 = 30;
 const MAX_LINK_LOOKUPS: usize = 32;
 const COPY_BUFFER: usize = 256 * 1024;
 const PART_SUFFIX: &str = "shelldeck-part";
@@ -57,6 +58,10 @@ pub enum FileError {
     NotAFile,
     /// Neither shown nor given to a text editor.
     NotText,
+    /// Someone else changed or removed the file meanwhile.
+    Changed,
+    /// Writing stopped halfway, and the old contents could not be put back.
+    Unfinished(Box<FileError>),
     Cancelled,
 }
 
@@ -74,6 +79,8 @@ impl fmt::Display for FileError {
             Self::AlreadyExists(name) => write!(f, "“{name}”已存在"),
             Self::UnsafeName(name) => write!(f, "服务器返回了不安全的文件名：{name}"),
             Self::NotAFile => write!(f, "不是普通文件"),
+            Self::Changed => write!(f, "服务器上的文件已被修改或删除"),
+            Self::Unfinished(error) => write!(f, "{error}。服务器上的文件可能不完整"),
             Self::NotText => write!(f, "不是文本文件"),
             Self::Cancelled => write!(f, "已取消"),
         }
@@ -144,7 +151,9 @@ pub struct RemoteFiles {
 
 impl Session {
     pub async fn open_files(&self) -> std::result::Result<RemoteFiles, ConnectError> {
-        let config = Config { request_timeout_secs: REQUEST_TIMEOUT_SECONDS, ..Config::default() };
+        // A slow answer is no reason to fail before the connection itself is
+        // given up.
+        let config = Config { request_timeout_secs: PATIENCE.as_secs(), ..Config::default() };
         let failed = |error| ConnectError::Ssh(russh::Error::IO(io::Error::other(error)));
         let (stream, lister) = tokio::try_join!(self.sftp_stream(), self.sftp_stream())?;
         let lister = RawSftpSession::new_with_config(lister, config.clone());
