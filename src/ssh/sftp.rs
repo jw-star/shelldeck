@@ -251,6 +251,17 @@ impl RemoteFiles {
         Ok(self.sftp.create_dir(path).await?)
     }
 
+    /// An empty one. Never touches a file that is there already.
+    pub async fn create_file(&self, path: RemotePath) -> Result<()> {
+        self.refuse_existing(&path).await?;
+        let flags = OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE;
+        let mut file = self
+            .sftp
+            .open_with_flags_and_attributes(path, flags, FileAttributes::empty())
+            .await?;
+        Ok(file.shutdown().await?)
+    }
+
     pub async fn rename(&self, from: RemotePath, to: RemotePath) -> Result<()> {
         // Some servers replace the target without asking.
         self.refuse_existing(&to).await?;

@@ -54,6 +54,7 @@ mod sort;
 mod tree_menu;
 mod visited;
 
+use changes::New;
 use columns::DragStart;
 use edits::Edit;
 use follow::Follow;

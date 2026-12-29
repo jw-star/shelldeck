@@ -13,7 +13,8 @@ impl FilesView {
         view: &Entity<Self>,
         index: Option<usize>,
         menu: PopupMenu,
-        cx: &mut App,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
         // Right-clicking outside the selection acts on the clicked row alone.
         let entries = view.update(cx, |this, cx| {
@@ -32,6 +33,7 @@ impl FilesView {
             }
             this.selection()
         });
+        let folder = view.read(cx).folder.clone();
         let item = |label: &str, action: fn(&mut Self, Vec<Entry>, &mut Window, &mut Context<Self>)| {
             let (view, entries) = (view.clone(), entries.clone());
             PopupMenuItem::new(SharedString::from(label.to_owned())).on_click(move |_, window, cx| {
@@ -90,7 +92,7 @@ impl FilesView {
         };
         menu.item(item("上传文件…", |this, _, window, cx| this.pick_uploads(false, this.folder.clone(), window, cx)))
             .item(item("上传文件夹…", |this, _, window, cx| this.pick_uploads(true, this.folder.clone(), window, cx)))
-            .item(item("新建文件夹…", |this, _, window, cx| this.ask_new_folder(this.folder.clone(), window, cx)))
+            .map(|menu| Self::new_menu(view, folder, menu, window, cx))
             .separator()
             .item(item("刷新", |this, _, window, cx| this.reload(window, cx)))
     }
@@ -123,7 +125,7 @@ impl FilesView {
             .child(self.visited.clone())
             .child(
                 button("new-folder", IconName::Plus, "新建文件夹")
-                    .on_click(cx.listener(|this, _, window, cx| this.ask_new_folder(this.folder.clone(), window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.ask_new(New::Folder, this.folder.clone(), window, cx))),
             )
             .child(self.transfers.clone())
             .child(
@@ -298,7 +300,7 @@ impl FilesView {
                         let this = view.read(cx);
                         let index = row_under_mouse(&this.list_scroll, px(0.), window)
                             .filter(|index| *index < this.entries.len());
-                        Self::row_menu(&view, index, menu, cx)
+                        Self::row_menu(&view, index, menu, window, cx)
                     }),
             )
     }

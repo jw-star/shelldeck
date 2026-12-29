@@ -599,6 +599,11 @@ async fn listing_sorts_folders_first_and_renaming_never_replaces() {
     let clash = files.rename(remote(&root.path().join("a")), remote(&root.path().join("B"))).await;
     assert!(matches!(clash, Err(FileError::AlreadyExists(_))));
     assert_eq!(std::fs::read(root.path().join("B")).unwrap(), b"2");
+    let clash = files.create_file(remote(&root.path().join("B"))).await;
+    assert!(matches!(clash, Err(FileError::AlreadyExists(_))));
+    assert_eq!(std::fs::read(root.path().join("B")).unwrap(), b"2");
+    files.create_file(remote(&root.path().join("新 文件"))).await.unwrap();
+    assert_eq!(std::fs::read(root.path().join("新 文件")).unwrap(), b"");
     let missing = files.list(remote(&root.path().join("nope"))).await;
     assert!(matches!(missing, Err(FileError::Remote(_))));
 }

@@ -6,6 +6,12 @@ use gpui_kit::component::dialog::DialogButtonProps;
 
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) enum New {
+    Folder,
+    File,
+}
+
 impl FilesView {
     /// Runs a change on the server, then shows its result or its error.
     /// `adapt` follows it up in what is on screen.
@@ -41,18 +47,31 @@ impl FilesView {
         .detach();
     }
 
-    pub(super) fn ask_new_folder(&mut self, folder: RemotePath, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn ask_new(&mut self, new: New, folder: RemotePath, window: &mut Window, cx: &mut Context<Self>) {
+        let (title, failure) = match new {
+            New::Folder => ("新建文件夹", "无法新建文件夹"),
+            New::File => ("新建文件", "无法新建文件"),
+        };
         let view = cx.weak_entity();
-        ask_name("新建文件夹", "", window, cx, move |name, window, cx| {
+        ask_name(title, "", window, cx, move |name, window, cx| {
             let (path, folder) = (folder.join(name), folder.clone());
             let _ = view.update(cx, |this, cx| {
                 this.change(
-                    "无法新建文件夹",
+                    failure,
                     window,
                     cx,
-                    |files| async move { files.create_folder(path).await },
-                    // Where the new one can be seen.
-                    |this| _ = this.expanded.insert(folder),
+                    move |files| async move {
+                        match new {
+                            New::Folder => files.create_folder(path).await,
+                            New::File => files.create_file(path).await,
+                        }
+                    },
+                    // Where the new one can be seen. The tree has no files.
+                    move |this| {
+                        if matches!(new, New::Folder) {
+                            this.expanded.insert(folder);
+                        }
+                    },
                 );
             });
         });
