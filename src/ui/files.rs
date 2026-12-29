@@ -13,7 +13,7 @@ use gpui_kit::{
     Focusable, IntoElement, Pixels, Render, SharedString, Subscription, Task,
     UniformListScrollHandle, Window, actions, KeyBinding,
     component::{
-        ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, WindowExt as _,
+        ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
         dialog::DialogButtonProps,
         h_flex,
@@ -23,13 +23,16 @@ use gpui_kit::{
         resizable::{h_resizable, resizable_panel},
         scroll::ScrollableElement as _,
         spinner::Spinner,
+        tooltip::Tooltip,
         v_flex,
     },
     div, prelude::*, px, uniform_list,
 };
 
 use super::{
-    Answer, confirm, format, notify_error,
+    Answer, confirm, format,
+    layout::Layout,
+    notify_error,
     transfers::{Job, TransferEvent, Transfers},
 };
 use crate::{
@@ -43,9 +46,15 @@ use crate::{
     },
 };
 
+mod columns;
+mod follow;
 mod pane;
+mod sort;
 mod visited;
 
+use columns::DragStart;
+use follow::Follow;
+use sort::{Order, sorted};
 use visited::{Chosen, Visited};
 
 const ROW_HEIGHT: f32 = 24.;
@@ -87,6 +96,8 @@ pub struct FilesView {
     focus_handle: FocusHandle,
     folder: RemotePath,
     entries: Vec<Entry>,
+    /// None until a heading is clicked.
+    order: Option<Order>,
     selected: HashSet<RemotePath>,
     /// Where a shift-click range starts.
     anchor: Option<usize>,
@@ -96,6 +107,10 @@ pub struct FilesView {
     address: Entity<InputState>,
     transfers: Entity<Transfers>,
     visited: Entity<Visited>,
+    layout: Entity<Layout>,
+    follow: Follow,
+    /// A line between two columns, while the mouse holds it.
+    dragging: Option<DragStart>,
     loading: Option<Task<()>>,
     /// The folder `loading` is about to show.
     opening: Option<RemotePath>,
@@ -121,7 +136,12 @@ impl Focusable for FilesView {
 }
 
 impl FilesView {
-    pub fn new(folders: FolderStore, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        folders: FolderStore,
+        layout: Entity<Layout>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let address = cx.new(|cx| InputState::new(window, cx).placeholder("远程路径"));
         let transfers = cx.new(Transfers::new);
         let visited = cx.new(|cx| Visited::new(folders, cx));
@@ -136,12 +156,17 @@ impl FilesView {
             cx.subscribe_in(&visited, window, |this, _, Chosen(folder), window, cx| {
                 this.go_to(folder.as_str().into(), window, cx);
             }),
+            cx.observe_in(&layout, window, |this, _, window, cx| {
+                this.follow_switch(window, cx);
+                cx.notify();
+            }),
         ];
         Self {
             state: State::Offline,
             focus_handle: cx.focus_handle(),
             folder: RemotePath::default(),
             entries: Vec::new(),
+            order: None,
             selected: HashSet::new(),
             anchor: None,
             branches: HashMap::new(),
@@ -149,6 +174,9 @@ impl FilesView {
             address,
             transfers,
             visited,
+            layout,
+            follow: Follow::default(),
+            dragging: None,
             loading: None,
             opening: None,
             busy: HashMap::new(),
@@ -160,6 +188,7 @@ impl FilesView {
 
     pub fn attach(&mut self, session: Session, window: &mut Window, cx: &mut Context<Self>) {
         self.state = State::Opening;
+        self.follow_session(session.clone(), window, cx);
         self.loading = Some(cx.spawn_in(window, async move |this, cx| {
             let opened = ssh::run(async move {
                 let files = session.open_files().await.map_err(|error| error.to_string())?;
@@ -175,7 +204,8 @@ impl FilesView {
                     this.state = State::Ready(files);
                     this.visited.update(cx, |visited, cx| visited.set_offline(false, cx));
                     // After a reconnect, stay where the user was.
-                    let folder = if this.folder.is_empty() { home } else { this.folder.clone() };
+                    let last = Some(this.folder.clone()).filter(|folder| !folder.is_empty());
+                    let folder = this.follow.early.take().or(last).unwrap_or(home);
                     this.go_to(folder, window, cx);
                 }
                 Err(error) => {
@@ -189,6 +219,7 @@ impl FilesView {
 
     pub fn detach(&mut self, cx: &mut Context<Self>) {
         self.state = State::Offline;
+        self.follow = Follow::default();
         self.visited.update(cx, |visited, cx| visited.set_offline(true, cx));
         self.loading = None;
         self.opening = None;
@@ -300,7 +331,7 @@ impl FilesView {
             self.list_scroll.scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
         }
         self.folder = folder;
-        self.entries = entries;
+        self.entries = sorted(entries, self.order);
         // A name that is not text could not be opened again from the list.
         if let Ok(folder) = self.folder.to_str() {
             self.visited.update(cx, |visited, cx| visited.visit(folder, cx));

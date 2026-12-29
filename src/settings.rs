@@ -6,11 +6,37 @@ use serde::{Deserialize, Serialize};
 
 use crate::files;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Widths in the file list, in pixels. The name takes what they leave.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FileColumns {
+    pub size: u16,
+    pub modified: u16,
+    pub permissions: u16,
+    pub owner: u16,
+}
+
+impl Default for FileColumns {
+    fn default() -> Self {
+        Self { size: 72, modified: 120, permissions: 84, owner: 112 }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Settings {
     /// Id of a look; none follows the system.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
+    /// The file pane goes where the terminal goes.
+    pub follow_terminal: bool,
+    pub file_columns: FileColumns,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { theme: None, follow_terminal: true, file_columns: FileColumns::default() }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -32,8 +58,10 @@ impl SettingsStore {
         }
     }
 
-    pub fn save(&self, settings: &Settings) -> io::Result<()> {
-        files::write_private(&self.path, &serde_json::to_vec_pretty(settings)?)
+    /// Changes some of the settings and keeps the others.
+    pub fn update(&self, change: impl FnOnce(Settings) -> Settings) -> io::Result<()> {
+        let settings = change(self.load()?);
+        files::write_private(&self.path, &serde_json::to_vec_pretty(&settings)?)
     }
 }
 
@@ -46,9 +74,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = SettingsStore::new(dir.path().join("settings.json"));
         assert_eq!(store.load().unwrap(), Settings::default());
-        let settings = Settings { theme: Some("nord".into()) };
-        store.save(&settings).unwrap();
-        assert_eq!(store.load().unwrap(), settings);
+        store.update(|settings| Settings { theme: Some("nord".into()), ..settings }).unwrap();
+        store.update(|settings| Settings { follow_terminal: false, ..settings }).unwrap();
+        let settings = store.load().unwrap();
+        assert_eq!((settings.theme.as_deref(), settings.follow_terminal), (Some("nord"), false));
+    }
+
+    #[test]
+    fn a_file_of_an_older_version_gets_the_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        fs::write(&path, r#"{"theme":"nord"}"#).unwrap();
+        let settings = SettingsStore::new(path).load().unwrap();
+        assert_eq!(settings, Settings { theme: Some("nord".into()), ..Settings::default() });
     }
 
     #[test]
@@ -56,6 +94,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
         fs::write(&path, "{").unwrap();
-        assert!(SettingsStore::new(path).load().is_err());
+        let store = SettingsStore::new(path.clone());
+        assert!(store.load().is_err() && store.update(|settings| settings).is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), "{");
     }
 }

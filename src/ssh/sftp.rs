@@ -10,13 +10,14 @@ use std::{
 };
 
 use futures::{StreamExt as _, stream};
+use russh::{ChannelStream, client::Msg};
 use russh_sftp::{
     client::{
-        Config, SftpSession,
+        Config, RawSftpSession, SftpSession,
         error::Error as SftpError,
         fs::{DirEntry, Metadata},
     },
-    protocol::{FileAttributes, FileType, OpenFlags, StatusCode},
+    protocol::{File, FileAttributes, FileType, OpenFlags, StatusCode},
 };
 use tokio::{
     fs,
@@ -29,9 +30,11 @@ use super::{
     local_names::{LocalNames, local_name},
 };
 
+mod listing;
 mod reader;
 mod slots;
 
+pub use listing::Owner;
 pub use reader::Reader;
 use slots::Slots;
 
@@ -110,6 +113,7 @@ pub struct Entry {
     pub size: u64,
     pub modified: Option<u32>,
     pub permissions: Option<u32>,
+    pub owner: Option<Owner>,
 }
 
 impl Entry {
@@ -133,18 +137,27 @@ pub struct Summary {
 #[derive(Clone)]
 pub struct RemoteFiles {
     sftp: Arc<SftpSession>,
+    /// For listing folders, see `listing`.
+    lister: Arc<RawSftpSession>,
     slots: Slots,
 }
 
 impl Session {
     pub async fn open_files(&self) -> std::result::Result<RemoteFiles, ConnectError> {
+        let config = Config { request_timeout_secs: REQUEST_TIMEOUT_SECONDS, ..Config::default() };
+        let failed = |error| ConnectError::Ssh(russh::Error::IO(io::Error::other(error)));
+        let (stream, lister) = tokio::try_join!(self.sftp_stream(), self.sftp_stream())?;
+        let lister = RawSftpSession::new_with_config(lister, config.clone());
+        let (sftp, _) =
+            tokio::try_join!(SftpSession::new_with_config(stream, config), lister.init())
+                .map_err(failed)?;
+        Ok(RemoteFiles { sftp: Arc::new(sftp), lister: Arc::new(lister), slots: Slots::new() })
+    }
+
+    async fn sftp_stream(&self) -> std::result::Result<ChannelStream<Msg>, ConnectError> {
         let channel = self.handle.channel_open_session().await?;
         channel.request_subsystem(true, "sftp").await?;
-        let config = Config { request_timeout_secs: REQUEST_TIMEOUT_SECONDS, ..Config::default() };
-        let sftp = SftpSession::new_with_config(channel.into_stream(), config)
-            .await
-            .map_err(|error| ConnectError::Ssh(russh::Error::IO(io::Error::other(error))))?;
-        Ok(RemoteFiles { sftp: Arc::new(sftp), slots: Slots::new() })
+        Ok(channel.into_stream())
     }
 }
 
@@ -166,7 +179,7 @@ impl RemoteFiles {
 
     /// Folders first, then by name.
     pub async fn list(&self, folder: RemotePath) -> Result<Vec<Entry>> {
-        let items = self.sftp.read_dir(folder.clone()).await?;
+        let items = listing::read_folder(&self.lister, folder.clone()).await?;
         // Every link costs a round trip, so they are looked up side by side.
         let mut entries: Vec<Entry> = stream::iter(items)
             .map(|item| self.describe(&folder, item))
@@ -180,9 +193,10 @@ impl RemoteFiles {
         Ok(entries)
     }
 
-    async fn describe(&self, folder: &RemotePath, item: DirEntry) -> Entry {
-        let metadata = item.metadata();
-        let path = folder.join(item.file_name());
+    async fn describe(&self, folder: &RemotePath, item: File) -> Entry {
+        let owner = listing::owner(&item);
+        let File { filename: name, attrs: metadata, .. } = item;
+        let path = folder.join(name.clone());
         let kind = match metadata.file_type() {
             FileType::Dir => EntryKind::Directory,
             FileType::File => EntryKind::File,
@@ -197,12 +211,13 @@ impl RemoteFiles {
             FileType::Other => EntryKind::Other,
         };
         Entry {
-            name: item.file_name(),
+            name,
             path,
             kind,
             size: metadata.size.unwrap_or(0),
             modified: metadata.mtime,
             permissions: metadata.permissions,
+            owner,
         }
     }
 

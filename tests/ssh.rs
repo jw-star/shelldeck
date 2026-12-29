@@ -561,6 +561,28 @@ async fn listing_sorts_folders_first_and_renaming_never_replaces() {
     assert!(matches!(missing, Err(FileError::Remote(_))));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn listing_names_the_owners() {
+    let sshd = Sshd::start();
+    let files = sshd.session().await.open_files().await.unwrap();
+    let root = TempDir::new().unwrap();
+    std::fs::write(root.path().join("file"), "12345").unwrap();
+    std::fs::create_dir(root.path().join("folder")).unwrap();
+    std::os::unix::fs::symlink("nowhere", root.path().join("link")).unwrap();
+    let expected = Command::new("stat")
+        .args(["-f", "%Su/%Sg"])
+        .arg(root.path().join("file"))
+        .output()
+        .unwrap();
+    let expected = String::from_utf8(expected.stdout).unwrap();
+    let entries = files.list(remote(root.path())).await.unwrap();
+    assert_eq!(entries.len(), 3);
+    for entry in entries {
+        let owner = entry.owner.unwrap();
+        assert_eq!(format!("{}/{}", owner.user, owner.group), expected.trim());
+    }
+}
+
 /// Accepts "secret", by password or as a keyboard-interactive answer.
 #[derive(Clone)]
 struct PasswordServer {

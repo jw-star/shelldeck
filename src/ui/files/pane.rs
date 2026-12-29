@@ -1,6 +1,9 @@
 //! How the file pane is drawn.
 
-use super::*;
+use super::{
+    columns::{cell, columns},
+    *,
+};
 
 impl FilesView {
     fn row_menu(
@@ -107,6 +110,7 @@ impl FilesView {
                     .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx))),
             )
             .child(div().flex_1().child(Input::new(&self.address).small().disabled(offline)))
+            .child(self.render_follow_switch(offline, cx))
             .child(self.visited.clone())
             .child(
                 button("new-folder", IconName::Plus, "新建文件夹")
@@ -208,7 +212,6 @@ impl FilesView {
     }
 
     fn render_list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let heading = |text: &'static str| div().child(text);
         let view = cx.entity();
         // The rows on screen are about to be replaced by another folder's.
         let next = self.opening.as_ref().filter(|path| **path != self.folder);
@@ -242,19 +245,7 @@ impl FilesView {
                 this.upload(paths.paths().to_vec(), this.folder.clone(), cx);
             }))
             .drag_over::<ExternalPaths>(|style, _, _, cx| style.bg(cx.theme().drop_target))
-            .child(
-                columns()
-                    .flex_none()
-                    .h(px(24.))
-                    .text_size(px(11.))
-                    .text_color(cx.theme().muted_foreground)
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .child(heading("名称").flex_1().min_w(NAME_MIN_WIDTH))
-                    .child(heading("大小").flex_none().w(px(72.)).text_right())
-                    .child(heading("修改时间").flex_none().w(px(120.)))
-                    .child(heading("权限").flex_none().w(px(84.))),
-            )
+            .child(self.render_headings(cx))
             .child(
                 div()
                     .id("file-area")
@@ -309,6 +300,7 @@ impl FilesView {
     fn render_entry(&self, index: usize, cx: &Context<Self>) -> Option<AnyElement> {
         let entry = self.entries.get(index)?;
         let selected = self.selected.contains(&entry.path);
+        let widths = self.layout.read(cx).file_columns;
         let muted = cx.theme().muted_foreground;
         let icon = match entry.kind {
             _ if entry.is_directory() => {
@@ -337,21 +329,23 @@ impl FilesView {
                         })
                         .child(div().min_w_0().truncate().child(entry.name.to_string_lossy().into_owned())),
                 )
-                .child(div().flex_none().w(px(72.)).text_right().text_color(muted).child(size))
+                .child(cell(widths.size).text_right().text_color(muted).child(size))
                 .child(
-                    div()
-                        .flex_none().w(px(120.))
+                    cell(widths.modified)
                         .text_color(muted)
                         .child(entry.modified.map(format::date).unwrap_or_default()),
                 )
                 .child(
-                    div()
-                        .flex_none().w(px(84.))
+                    cell(widths.permissions)
                         .text_size(px(11.))
                         .font_family(cx.theme().mono_font_family.clone())
                         .text_color(muted)
                         .child(entry.permissions.map(format::permissions).unwrap_or_default()),
                 )
+                .child(cell(widths.owner).text_color(muted).child(match &entry.owner {
+                    Some(owner) => format!("{}/{}", owner.user, owner.group),
+                    None => String::new(),
+                }))
                 .on_click(cx.listener(move |this, event, window, cx| {
                     this.on_row_click(index, event, window, cx);
                 }))
@@ -366,10 +360,6 @@ fn spinner(cx: &App) -> Spinner {
 
 fn loading_note(text: &'static str, cx: &App) -> gpui_kit::Div {
     h_flex().gap_2().child(spinner(cx)).child(text)
-}
-
-fn columns() -> gpui_kit::Div {
-    h_flex().w_full().overflow_hidden().px_3().gap_3()
 }
 
 impl Render for FilesView {

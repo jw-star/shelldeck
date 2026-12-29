@@ -91,9 +91,8 @@ pub fn choose(look: Option<&'static Look>, window: &Window, cx: &mut App) -> std
     cx.global_mut::<Chosen>().look = look;
     apply(window.appearance(), cx);
     let store = &cx.global::<Chosen>().store;
-    // A damaged file is reported rather than replaced.
-    store.load()?;
-    store.save(&Settings { theme: look.map(|look| look.id.to_owned()) })
+    let theme = look.map(|look| look.id.to_owned());
+    store.update(|settings| Settings { theme, ..settings })
 }
 
 /// Call when the system switches between light and dark.

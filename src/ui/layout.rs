@@ -1,6 +1,10 @@
-//! Which panes are shown, shared by all tabs.
+//! Which panes are shown and how, shared by all tabs.
+
+use std::io;
 
 use gpui_kit::{Context, Entity, Window, component::resizable::ResizableState, prelude::*};
+
+use crate::settings::{FileColumns, Settings, SettingsStore};
 
 /// What to bring back after the terminal had the whole screen.
 struct BeforeFullScreen {
@@ -18,11 +22,17 @@ pub struct Layout {
     pub show_bar: bool,
     /// Whether the server address is readable, as opposed to masked.
     pub show_ip: bool,
+    /// These two are still there after a restart, once saved.
+    pub follow_terminal: bool,
+    pub file_columns: FileColumns,
+    store: SettingsStore,
     before_full_screen: Option<BeforeFullScreen>,
 }
 
 impl Layout {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    /// A file that cannot be read means the defaults; saving reports it.
+    pub fn new(store: SettingsStore, cx: &mut Context<Self>) -> Self {
+        let settings = store.load().unwrap_or_default();
         Self {
             columns: cx.new(|_| ResizableState::default()),
             rows: cx.new(|_| ResizableState::default()),
@@ -30,6 +40,9 @@ impl Layout {
             show_files: true,
             show_bar: true,
             show_ip: true,
+            follow_terminal: settings.follow_terminal,
+            file_columns: settings.file_columns,
+            store,
             before_full_screen: None,
         }
     }
@@ -52,6 +65,23 @@ impl Layout {
     pub fn toggle_ip(&mut self, cx: &mut Context<Self>) {
         self.show_ip = !self.show_ip;
         cx.notify();
+    }
+
+    pub fn toggle_follow_terminal(&mut self, cx: &mut Context<Self>) {
+        self.follow_terminal = !self.follow_terminal;
+        cx.notify();
+    }
+
+    pub fn set_file_columns(&mut self, columns: FileColumns, cx: &mut Context<Self>) {
+        if self.file_columns != columns {
+            self.file_columns = columns;
+            cx.notify();
+        }
+    }
+
+    pub fn save(&self) -> io::Result<()> {
+        let (follow_terminal, file_columns) = (self.follow_terminal, self.file_columns);
+        self.store.update(|settings| Settings { follow_terminal, file_columns, ..settings })
     }
 
     pub fn is_full_screen(&self) -> bool {

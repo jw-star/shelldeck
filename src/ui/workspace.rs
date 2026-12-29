@@ -18,7 +18,10 @@ use super::{
     theme_menu::theme_button,
 };
 use crate::{
-    assets, shortcuts,
+    assets,
+    files::data_dir,
+    settings::SettingsStore,
+    shortcuts,
     ssh::{Target, hostkeys::HostKeyStore},
     store::{Profile, Store},
     themes,
@@ -83,7 +86,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         let connections = cx.new(|cx| ConnectionsView::new(store, window, cx));
-        let layout = cx.new(Layout::new);
+        let layout = cx.new(|cx| {
+            Layout::new(SettingsStore::new(data_dir().join("settings.json")), cx)
+        });
         let subscriptions = vec![
             cx.subscribe_in(&connections, window, |this, _, event, window, cx| match event {
                 ConnectionsEvent::Connect(profile) => this.open(

@@ -127,7 +127,7 @@ impl SessionView {
         let terminal = cx.new(TerminalView::new);
         let server = format!("{}@{}:{}", target.user, target.host, target.port);
         let folders = FolderStore::new(data_dir().join("folders.json"), server);
-        let files = cx.new(|cx| FilesView::new(folders, window, cx));
+        let files = cx.new(|cx| FilesView::new(folders, layout.clone(), window, cx));
         let vitals = cx.new(|cx| VitalsView::new(layout.clone(), cx));
         let bar = cx.new(|cx| CommandBar::new(layout.clone(), window, cx));
         let subscriptions = vec![
