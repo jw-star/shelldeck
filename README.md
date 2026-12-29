@@ -2,7 +2,7 @@
 
 macOS（Apple Silicon）和 Windows 上的 SSH 客户端：多标签终端、SFTP 文件区、服务器监控放在一个窗口里。用 Rust 和 GPUI 写成。
 
-![ShellDeck 演示：连接服务器、查看日志、搜索历史命令、查看端口、结束进程、下载文件](docs/demo.gif)
+![ShellDeck 演示：连接服务器、查看日志、搜索历史命令、查看端口、结束进程、文件区跟随终端目录、按大小排序、下载文件](docs/demo.gif)
 
 ## 下载和启动
 
