@@ -31,9 +31,11 @@ use super::{
     local_names::{LocalNames, local_name},
 };
 
+mod change;
 mod listing;
 mod reader;
 mod save;
+pub use save::RESTORE_LIMIT;
 mod slots;
 
 pub use listing::Owner;
@@ -62,6 +64,8 @@ pub enum FileError {
     Changed,
     /// Writing stopped halfway, and the old contents could not be put back.
     Unfinished(Box<FileError>),
+    /// The server says why.
+    Refused(String),
     Cancelled,
 }
 
@@ -82,6 +86,7 @@ impl fmt::Display for FileError {
             Self::Changed => write!(f, "服务器上的文件已被修改或删除"),
             Self::Unfinished(error) => write!(f, "{error}。服务器上的文件可能不完整"),
             Self::NotText => write!(f, "不是文本文件"),
+            Self::Refused(reason) => write!(f, "{reason}"),
             Self::Cancelled => write!(f, "已取消"),
         }
     }
@@ -143,6 +148,8 @@ pub struct Summary {
 
 #[derive(Clone)]
 pub struct RemoteFiles {
+    /// For what the shell does better.
+    session: Session,
     sftp: Arc<SftpSession>,
     /// For listing folders, see `listing`.
     lister: Arc<RawSftpSession>,
@@ -160,7 +167,12 @@ impl Session {
         let (sftp, _) =
             tokio::try_join!(SftpSession::new_with_config(stream, config), lister.init())
                 .map_err(failed)?;
-        Ok(RemoteFiles { sftp: Arc::new(sftp), lister: Arc::new(lister), slots: Slots::new() })
+        Ok(RemoteFiles {
+            session: self.clone(),
+            sftp: Arc::new(sftp),
+            lister: Arc::new(lister),
+            slots: Slots::new(),
+        })
     }
 
     async fn sftp_stream(&self) -> std::result::Result<ChannelStream<Msg>, ConnectError> {
@@ -243,30 +255,6 @@ impl RemoteFiles {
         // Some servers replace the target without asking.
         self.refuse_existing(&to).await?;
         Ok(self.sftp.rename(from, to).await?)
-    }
-
-    /// Deletes a file, or a folder with everything in it. Links are removed, not
-    /// followed.
-    pub async fn remove(&self, path: RemotePath) -> Result<()> {
-        if self.sftp.symlink_metadata(path.clone()).await?.file_type() != FileType::Dir {
-            return Ok(self.sftp.remove_file(path).await?);
-        }
-        let mut folders = vec![path];
-        let mut visited = 0;
-        while visited < folders.len() {
-            for item in self.sftp.read_dir(folders[visited].clone()).await? {
-                let path = folders[visited].join(item.file_name());
-                match item.file_type() {
-                    FileType::Dir => folders.push(path),
-                    _ => self.sftp.remove_file(path).await?,
-                }
-            }
-            visited += 1;
-        }
-        for folder in folders.into_iter().rev() {
-            self.sftp.remove_dir(folder).await?;
-        }
-        Ok(())
     }
 
     /// Downloads a file or folder into `folder`. Existing files are overwritten

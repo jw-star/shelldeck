@@ -21,7 +21,7 @@ show bash "$HOME/.ash_history"
 impl Session {
     /// Oldest first. Empty when the server keeps no history we can read.
     pub async fn shell_history(&self) -> Result<Vec<String>, ConnectError> {
-        let output = tokio::time::timeout(READ_TIMEOUT, self.run_script(SCRIPT))
+        let output = tokio::time::timeout(READ_TIMEOUT, self.run_script(SCRIPT.as_bytes()))
             .await
             .map_err(|_| ConnectError::TimedOut)??;
         Ok(parse(&output))

@@ -78,7 +78,7 @@ fn parse(output: &[u8]) -> Result<Vec<Variable>, EnvironmentError> {
 
 impl Session {
     pub async fn environment(&self, process: &ProcessId) -> Result<Vec<Variable>, EnvironmentError> {
-        let output = tokio::time::timeout(TIMEOUT, self.run_script(&script(process, "/proc")))
+        let output = tokio::time::timeout(TIMEOUT, self.run_script(script(process, "/proc").as_bytes()))
             .await
             .unwrap_or(Err(ConnectError::TimedOut))
             .map_err(EnvironmentError::Connection)?;

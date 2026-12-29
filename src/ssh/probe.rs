@@ -96,7 +96,7 @@ impl Session {
     }
 
     /// Runs `script` to its end and returns what it printed.
-    pub(super) async fn run_script(&self, script: &str) -> Result<Vec<u8>, ConnectError> {
+    pub(super) async fn run_script(&self, script: &[u8]) -> Result<Vec<u8>, ConnectError> {
         let mut channel = self.handle.channel_open_session().await?;
         channel.exec(false, "sh").await?;
         channel.data_bytes(script.to_owned()).await?;

@@ -6,7 +6,7 @@ use tokio::io::AsyncWriteExt as _;
 use super::{FileError, RemoteFiles, RemotePath, Result, SftpError};
 
 /// A longer file is not kept for putting it back.
-const RESTORE_LIMIT: u64 = 16 * 1024 * 1024;
+pub const RESTORE_LIMIT: u64 = 16 * 1024 * 1024;
 
 impl RemoteFiles {
     /// Replaces what is in a file. With `expected` only if that is still in it,

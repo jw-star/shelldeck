@@ -22,7 +22,6 @@ use tokio::sync::watch;
 use super::format;
 use crate::{
     assets,
-    files::open_in_editor,
     preview::check_text,
     shortcuts,
     ssh::{
@@ -42,7 +41,7 @@ pub enum Job {
     Download { source: RemotePath, folder: PathBuf },
     /// Downloads a file, then opens it with the system's program for it.
     Open { source: RemotePath, folder: PathBuf },
-    /// The same with the text editor, whatever the type of the file.
+    /// Downloads a text file for the text editor.
     Edit { source: RemotePath, folder: PathBuf },
 }
 
@@ -66,6 +65,8 @@ impl Job {
 pub enum TransferEvent {
     /// Something was uploaded into this folder.
     Uploaded(RemotePath),
+    /// A text file is here, to be opened in an editor.
+    Copied { source: RemotePath, copy: PathBuf },
 }
 
 enum State {
@@ -183,10 +184,15 @@ impl Transfers {
                 if let (Job::Open { .. }, Some(path)) = (&job, &saved) {
                     cx.open_with_system(path);
                 }
+                let copy = saved.clone();
                 self.items[index].state = State::Done { saved, skipped: summary.skipped };
                 self.report(News::Done);
-                if let Job::Upload { folder, .. } = job {
-                    cx.emit(TransferEvent::Uploaded(folder));
+                match job {
+                    Job::Upload { folder, .. } => cx.emit(TransferEvent::Uploaded(folder)),
+                    Job::Edit { source, .. } if let Some(copy) = copy => {
+                        cx.emit(TransferEvent::Copied { source, copy });
+                    }
+                    _ => {}
                 }
             }
             (Err(error), _) => {
@@ -369,7 +375,6 @@ async fn run(
         Job::Edit { source, folder } => {
             check_text(&files, source.clone()).await?;
             let (saved, summary) = files.download(source, folder, progress).await?;
-            open_in_editor(&saved)?;
             Ok((Some(saved), summary))
         }
     }

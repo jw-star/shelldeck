@@ -17,7 +17,7 @@ use gpui_kit::{
 use super::{Answer, caption, confirm, confirm_discard, files::FilesView, format, notify_error, workspace::FindInTerminal};
 use crate::{
     assets,
-    preview::{self, Format, Part, Preview, TEXT_LIMIT, Text, indentation, language},
+    preview::{self, EDIT_LIMIT, Extent, Format, Part, Preview, TEXT_LIMIT, Text, indentation, language},
     shortcuts,
     ssh::{
         self,
@@ -62,11 +62,17 @@ pub struct PreviewView {
     files: Entity<FilesView>,
     entry: Entry,
     state: State,
+    part: Part,
+    /// Stays with the file once all of it was asked for.
+    extent: Extent,
+    /// Set while the rest of a long file is on its way.
+    is_loading_all: bool,
     /// None for what can only be read.
     document: Option<Document>,
     is_changed: bool,
     _typing: Option<Subscription>,
     saving: Option<Task<()>>,
+    size: u64,
     /// Size and the like, behind the name.
     facts: String,
     focus_handle: FocusHandle,
@@ -87,10 +93,14 @@ impl PreviewView {
             files,
             entry,
             state: State::Reading,
+            part: Part::All,
+            extent: Extent::Glance,
+            is_loading_all: false,
             document: None,
             is_changed: false,
             _typing: None,
             saving: None,
+            size: 0,
             facts: String::new(),
             focus_handle: cx.focus_handle(),
             reading: Task::ready(()),
@@ -119,18 +129,35 @@ impl PreviewView {
         });
     }
 
+    /// Whether the rest of a file that is shown in part may be loaded.
+    fn can_load_all(&self) -> bool {
+        self.part != Part::All && self.size <= EDIT_LIMIT
+    }
+
+    fn load_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.extent = Extent::Whole;
+        self.read(window, cx);
+    }
+
     /// Reads the file, again if it is on screen already.
     fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(files) = self.files.read(cx).remote() else {
             return notify_error(OFFLINE, window, cx);
         };
-        let loaded = ssh::run(preview::load(files, self.entry.path.clone()));
+        let loaded = ssh::run(preview::load(files, self.entry.path.clone(), self.extent));
+        self.is_loading_all = self.extent == Extent::Whole && self.part != Part::All;
+        cx.notify();
         self.reading = cx.spawn_in(window, async move |this, cx| {
             // Without an answer the connection is gone; the session view says so.
-            if let Ok(loaded) = loaded.await {
-                // The preview may be closed already.
-                let _ = this.update_in(cx, |this, window, cx| this.show(loaded, window, cx));
-            }
+            let loaded = loaded.await;
+            // The preview may be closed already.
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.is_loading_all = false;
+                cx.notify();
+                if let Ok(loaded) = loaded {
+                    this.show(loaded, window, cx);
+                }
+            });
         });
     }
 
@@ -143,12 +170,16 @@ impl PreviewView {
             Err(error) => State::Nothing(format!("无法读取：{error}")),
             Ok(Preview { size, text, part, bytes }) => {
                 self.facts = facts(size, &text, part);
+                self.size = size;
                 self.document = text.format.map(|format| Document {
                     format,
                     saved: text.text.clone(),
                     bytes: Some(bytes),
                 });
-                let editor = self.editor(text, part, window, cx);
+                // The end stays in view when the rest is added before it.
+                let shows_end = part == Part::End || self.part == Part::End;
+                self.part = part;
+                let editor = self.editor(text, shows_end, window, cx);
                 self._typing = Some(cx.subscribe(&editor, |this, _, event, cx| {
                     if matches!(event, InputEvent::Change) {
                         this.compare(cx);
@@ -160,7 +191,7 @@ impl PreviewView {
         cx.notify();
     }
 
-    fn editor(&self, text: Text, part: Part, window: &mut Window, cx: &mut Context<Self>) -> Entity<EditorState> {
+    fn editor(&self, text: Text, shows_end: bool, window: &mut Window, cx: &mut Context<Self>) -> Entity<EditorState> {
         let language = language(&file_name(&self.entry.path).to_string_lossy(), &text.text);
         // Recipes in a makefile need tabs, even in an empty one.
         let (tab_size, hard_tabs) =
@@ -177,7 +208,7 @@ impl PreviewView {
                 .default_value(text.text)
         });
         editor.update(cx, |editor, cx| {
-            if part == Part::End {
+            if shows_end {
                 let end = editor.text().len();
                 editor.set_selected_range(end..end, cx);
             } else if let Some(offset) = previous {
@@ -312,6 +343,15 @@ impl PreviewView {
                         title.child(caption(note, cx).flex_none().text_color(cx.theme().warning))
                     }),
             )
+            .when(self.can_load_all(), |bar| {
+                bar.child(
+                    Button::new("load-all")
+                        .small()
+                        .label(if self.is_loading_all { "正在加载…" } else { "加载全部并编辑" })
+                        .disabled(self.is_loading_all)
+                        .on_click(cx.listener(|this, _, window, cx| this.load_all(window, cx))),
+                )
+            })
             .when(self.document.is_some(), |bar| {
                 bar.child(
                     Button::new("save-preview")
@@ -401,6 +441,7 @@ fn facts(size: u64, text: &Text, part: Part) -> String {
     let damage = if text.is_damaged { " · 部分内容无法识别" } else { "" };
     let mode = match text.format {
         Some(_) => "",
+        None if size > EDIT_LIMIT => &format!(" · 超过 {}，只读", format::bytes(EDIT_LIMIT)),
         None if !part.is_empty() => " · 只读",
         None => " · 只读，因为保存会改动其他内容",
     };

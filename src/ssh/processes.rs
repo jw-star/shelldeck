@@ -226,7 +226,7 @@ impl Session {
 
     pub async fn end_process(&self, process: &ProcessId, signal: Signal) -> Result<(), EndError> {
         let script = end_script(process, signal, "/proc");
-        let output = tokio::time::timeout(END_TIMEOUT, self.run_script(&script))
+        let output = tokio::time::timeout(END_TIMEOUT, self.run_script(script.as_bytes()))
             .await
             .unwrap_or(Err(ConnectError::TimedOut))
             .map_err(EndError::Connection)?;

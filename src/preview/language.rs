@@ -9,8 +9,14 @@ const NAMES: [&str; 14] = [
 /// Endings of copies; what is before them counts.
 const COPIES: [&str; 7] = ["bak", "old", "orig", "save", "example", "sample", "default"];
 
+/// Coloring a longer line takes gigabytes of memory.
+const LONGEST_LINE: usize = 256 * 1024;
+
 /// A name the editor knows, by which it colors the text, or "text" for none.
 pub fn language(name: &str, text: &str) -> String {
+    if text.split('\n').any(|line| line.len() > LONGEST_LINE) {
+        return "text".into();
+    }
     let name = name.to_lowercase();
     match script(text.lines().next().unwrap_or_default()) {
         Some("javascript") if name.ends_with("ts") => "ts".into(),
@@ -84,6 +90,13 @@ mod tests {
             std::sync::LazyLock::new(two_face::syntax::extra_newlines);
         let token = language(name, text);
         SYNTAXES.find_syntax_by_token(&token).map_or("none".into(), |syntax| syntax.name.clone())
+    }
+
+    #[test]
+    fn a_huge_line_is_not_colored() {
+        let short = "{}\n".repeat(LONGEST_LINE);
+        assert_eq!(language("a.json", &short), "json");
+        assert_eq!(language("a.json", &"1".repeat(LONGEST_LINE + 1)), "text");
     }
 
     #[test]

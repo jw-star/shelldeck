@@ -91,6 +91,11 @@ impl SessionView {
         self.details.as_ref()?.preview.as_ref()?.read(cx).unsaved()
     }
 
+    /// The same for the whole tab, with the copies open in other programs.
+    pub fn unsaved_anywhere(&self, cx: &App) -> Option<String> {
+        self.unsaved(cx).or_else(|| self.files.read(cx).unsent())
+    }
+
     /// Brings the terminal back and goes on with `then`. Call before anything
     /// that acts on the terminal. Asks first if changes would be lost.
     pub(super) fn leave_details(

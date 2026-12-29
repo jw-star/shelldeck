@@ -505,6 +505,10 @@ impl SessionView {
                 self.focus_terminal(window, cx);
             }
         }
+        // The list is about to go, and shortcuts need something in focus.
+        if self.files.focus_handle(cx).contains_focused(window, cx) {
+            self.focus_terminal(window, cx);
+        }
         self.vitals.update(cx, |vitals, cx| vitals.detach(cx));
         self.files.update(cx, |files, cx| files.detach(cx));
         self.bar.update(cx, |bar, cx| bar.detach(cx));

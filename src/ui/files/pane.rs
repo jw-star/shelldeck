@@ -5,6 +5,9 @@ use super::{
     *,
 };
 
+/// Around the rows of the tree.
+pub(super) const TREE_PADDING: Pixels = px(4.);
+
 impl FilesView {
     fn row_menu(
         view: &Entity<Self>,
@@ -67,7 +70,7 @@ impl FilesView {
             .separator()
             .item(
                 item("重命名…", |this, entries, window, cx| {
-                    this.ask_rename(entries[0].clone(), window, cx);
+                    this.ask_rename(entries[0].path.clone(), window, cx);
                 })
                 .disabled(!single),
             )
@@ -76,12 +79,18 @@ impl FilesView {
                     entries.iter().map(|entry| entry.path.to_string_lossy().into_owned()).collect();
                 cx.write_to_clipboard(ClipboardItem::new_string(paths.join("\n")));
             }))
-            .item(item("删除…", Self::ask_delete).danger())
+            .item(
+                item("文件权限…", |this, entries, window, cx| {
+                    this.ask_permissions(entries[0].path.clone(), window, cx);
+                })
+                .disabled(!single),
+            )
+            .item(item("删除…", |this, entries, window, cx| this.ask_delete(paths(entries), window, cx)).danger())
             .separator()
         };
-        menu.item(item("上传文件…", |this, _, window, cx| this.pick_uploads(false, window, cx)))
-            .item(item("上传文件夹…", |this, _, window, cx| this.pick_uploads(true, window, cx)))
-            .item(item("新建文件夹…", |this, _, window, cx| this.ask_new_folder(window, cx)))
+        menu.item(item("上传文件…", |this, _, window, cx| this.pick_uploads(false, this.folder.clone(), window, cx)))
+            .item(item("上传文件夹…", |this, _, window, cx| this.pick_uploads(true, this.folder.clone(), window, cx)))
+            .item(item("新建文件夹…", |this, _, window, cx| this.ask_new_folder(this.folder.clone(), window, cx)))
             .separator()
             .item(item("刷新", |this, _, window, cx| this.reload(window, cx)))
     }
@@ -114,7 +123,7 @@ impl FilesView {
             .child(self.visited.clone())
             .child(
                 button("new-folder", IconName::Plus, "新建文件夹")
-                    .on_click(cx.listener(|this, _, window, cx| this.ask_new_folder(window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.ask_new_folder(this.folder.clone(), window, cx))),
             )
             .child(self.transfers.clone())
             .child(
@@ -122,7 +131,7 @@ impl FilesView {
                     .small()
                     .label("上传")
                     .disabled(offline)
-                    .on_click(cx.listener(|this, _, window, cx| this.pick_uploads(false, window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.pick_uploads(false, this.folder.clone(), window, cx))),
             )
             .child(
                 Button::new("download")
@@ -138,7 +147,9 @@ impl FilesView {
 
     fn render_tree(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let count = self.tree_rows().len();
+        let view = cx.entity();
         div()
+            .id("tree-area")
             .size_full()
             .bg(cx.theme().sidebar)
             .child(
@@ -156,10 +167,11 @@ impl FilesView {
                     }),
                 )
                 .size_full()
-                .py_1()
+                .py(TREE_PADDING)
                 .track_scroll(&self.tree_scroll),
             )
             .vertical_scrollbar(&self.tree_scroll)
+            .context_menu(move |menu, window, cx| Self::tree_menu(&view, menu, window, cx))
     }
 
     fn render_branch(&self, index: usize, row: &TreeRow, cx: &Context<Self>) -> AnyElement {
@@ -235,11 +247,11 @@ impl FilesView {
             }))
             .on_action(cx.listener(|this, _: &RenameSelected, window, cx| {
                 if let [entry] = this.selection().as_slice() {
-                    this.ask_rename(entry.clone(), window, cx);
+                    this.ask_rename(entry.path.clone(), window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &DeleteSelected, window, cx| {
-                this.ask_delete(this.selection(), window, cx);
+                this.ask_delete(paths(this.selection()), window, cx);
             }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.upload(paths.paths().to_vec(), this.folder.clone(), cx);
@@ -283,18 +295,12 @@ impl FilesView {
                         )
                     })
                     .context_menu(move |menu, window, cx| {
-                        let index = view.read(cx).row_under_mouse(window);
+                        let this = view.read(cx);
+                        let index = row_under_mouse(&this.list_scroll, px(0.), window)
+                            .filter(|index| *index < this.entries.len());
                         Self::row_menu(&view, index, menu, cx)
                     }),
             )
-    }
-
-    fn row_under_mouse(&self, window: &Window) -> Option<usize> {
-        let state = self.list_scroll.0.borrow();
-        let bounds = state.base_handle.bounds();
-        let y = window.mouse_position().y - bounds.top() - state.base_handle.offset().y;
-        let index = (y / px(ROW_HEIGHT)).floor();
-        (index >= 0. && (index as usize) < self.entries.len()).then_some(index as usize)
     }
 
     fn render_entry(&self, index: usize, cx: &Context<Self>) -> Option<AnyElement> {
@@ -352,6 +358,18 @@ impl FilesView {
                 .into_any_element(),
         )
     }
+}
+
+fn paths(entries: Vec<Entry>) -> Vec<RemotePath> {
+    entries.into_iter().map(|entry| entry.path).collect()
+}
+
+/// There may be no such row, if the list ends above the mouse.
+pub(super) fn row_under_mouse(scroll: &UniformListScrollHandle, padding: Pixels, window: &Window) -> Option<usize> {
+    let state = scroll.0.borrow();
+    let top = state.base_handle.bounds().top() + state.base_handle.offset().y + padding;
+    let row = ((window.mouse_position().y - top) / px(ROW_HEIGHT)).floor();
+    (row >= 0.).then_some(row as usize)
 }
 
 fn spinner(cx: &App) -> Spinner {

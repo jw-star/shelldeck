@@ -8,10 +8,21 @@ use crate::ssh::sftp::{FileError, RemoteFiles, RemotePath, file_name};
 pub use language::language;
 pub use text::{Format, Text, indentation};
 
-/// Of a longer text only a part is read.
+/// Of a longer text only a part is read at first.
 pub const TEXT_LIMIT: u64 = 2 * 1024 * 1024;
+/// Up to here all of it is read when asked for, and can be edited.
+pub const EDIT_LIMIT: u64 = 10 * 1024 * 1024;
 /// Enough to tell what a file is.
 const HEAD: u64 = 8 * 1024;
+
+/// How much of a long text to read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Extent {
+    /// Up to [`TEXT_LIMIT`].
+    Glance,
+    /// All of it, unless it is longer than [`EDIT_LIMIT`].
+    Whole,
+}
 
 /// Which part of a long text is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,12 +42,19 @@ pub struct Preview {
 }
 
 /// Fails with [`FileError::NotText`] for anything else.
-pub async fn load(files: RemoteFiles, path: RemotePath) -> Result<Preview, FileError> {
+pub async fn load(files: RemoteFiles, path: RemotePath, extent: Extent) -> Result<Preview, FileError> {
     let name = file_name(&path).to_string_lossy().into_owned();
     let mut file = files.read(path).await?;
     let size = file.size;
     if !text::is_text(&file.part(0, HEAD).await?) {
         return Err(FileError::NotText);
+    }
+    if extent == Extent::Whole && size <= EDIT_LIMIT {
+        let bytes = file.part(0, EDIT_LIMIT + 1).await?;
+        // It may have grown meanwhile.
+        if bytes.len() as u64 <= EDIT_LIMIT {
+            return finish(size, Part::All, bytes);
+        }
     }
     let is_end = size > TEXT_LIMIT && text::is_log(&name);
     let start = if is_end { size - TEXT_LIMIT } else { 0 };
@@ -48,6 +66,10 @@ pub async fn load(files: RemoteFiles, path: RemotePath) -> Result<Preview, FileE
         (false, false) => Part::All,
     };
     bytes.truncate(TEXT_LIMIT as usize);
+    finish(size, part, bytes)
+}
+
+fn finish(size: u64, part: Part, bytes: Vec<u8>) -> Result<Preview, FileError> {
     if !text::is_text(&bytes) {
         return Err(FileError::NotText);
     }

@@ -85,6 +85,6 @@ pub fn confirm_discard(
     on_confirm: impl Fn(&mut Window, &mut App) + 'static,
 ) {
     let title = format!("“{name}”有没保存的修改");
-    let detail = "放弃后无法恢复。要保留的话，先取消，再点“保存”。";
+    let detail = "放弃后无法恢复。要保留的话，先取消，等它保存到服务器再关闭。";
     confirm(title, detail.into(), Answer::Destroy("放弃修改"), window, cx, on_confirm);
 }

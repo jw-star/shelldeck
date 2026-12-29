@@ -196,7 +196,7 @@ impl Workspace {
         let Some(tab) = index.checked_sub(1).and_then(|tab| self.tabs.get(tab)) else {
             return;
         };
-        let Some(name) = tab.view.read(cx).unsaved(cx) else {
+        let Some(name) = tab.view.read(cx).unsaved_anywhere(cx) else {
             return self.close(index, window, cx);
         };
         let session = tab.view.clone();
@@ -223,7 +223,7 @@ impl Workspace {
             .tabs
             .iter()
             .enumerate()
-            .filter_map(|(index, tab)| Some((index + 1, tab.view.read(cx).unsaved(cx)?)))
+            .filter_map(|(index, tab)| Some((index + 1, tab.view.read(cx).unsaved_anywhere(cx)?)))
             .collect();
         let Some((index, _)) = unsaved.first() else {
             return leave(window, cx);

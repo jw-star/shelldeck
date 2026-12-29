@@ -20,7 +20,7 @@ use russh::{
     keys::{Algorithm, PrivateKey},
     server::{self, Auth, Response, Server as _},
 };
-use shelldeck::preview::{self, Part, TEXT_LIMIT};
+use shelldeck::preview::{self, EDIT_LIMIT, Extent, Part, TEXT_LIMIT};
 use shelldeck::ssh::{
     AuthMethod, ConnectError, GridSize, Prompt, Session, ShellInput, ShellOutput, Target,
     client::{Secret, ServerAddress, connect},
@@ -511,7 +511,7 @@ async fn previews_read_no_more_than_they_show() {
     let sshd = Sshd::start();
     let files = sshd.session().await.open_files().await.unwrap();
     let root = TempDir::new().unwrap();
-    let load = |name: &str| preview::load(files.clone(), remote(&root.path().join(name)));
+    let load = |name: &str| preview::load(files.clone(), remote(&root.path().join(name)), Extent::Glance);
     let lines: String = (0..400_000).map(|number| format!("line {number}\n")).collect();
     assert!(lines.len() as u64 > TEXT_LIMIT);
     std::fs::write(root.path().join("app.log"), &lines).unwrap();
@@ -542,6 +542,25 @@ async fn previews_read_no_more_than_they_show() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_long_file_is_read_whole_when_asked_up_to_a_limit() {
+    let sshd = Sshd::start();
+    let files = sshd.session().await.open_files().await.unwrap();
+    let root = TempDir::new().unwrap();
+    let path = root.path().join("app.log");
+    let load = || preview::load(files.clone(), remote(&path), Extent::Whole);
+    let longest = "0123456\n".repeat(EDIT_LIMIT as usize / 8);
+    std::fs::write(&path, &longest).unwrap();
+    let whole = load().await.unwrap();
+    assert_eq!((whole.part, whole.size), (Part::All, EDIT_LIMIT));
+    assert!(whole.text.format.is_some() && whole.text.text == longest);
+
+    std::fs::write(&path, longest + "x").unwrap();
+    let part = load().await.unwrap();
+    assert!(part.part == Part::End && part.text.format.is_none());
+    assert_eq!(part.bytes.len() as u64, TEXT_LIMIT);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn deleting_a_folder_does_not_follow_links() {
     let sshd = Sshd::start();
     let files = sshd.session().await.open_files().await.unwrap();
@@ -551,9 +570,18 @@ async fn deleting_a_folder_does_not_follow_links() {
     std::fs::create_dir(&kept).unwrap();
     std::fs::write(kept.join("file"), "x").unwrap();
     std::os::unix::fs::symlink(&kept, doomed.join("deep/link")).unwrap();
-    files.remove(remote(&doomed)).await.unwrap();
+    files.remove(vec![remote(&doomed)]).await.unwrap();
     assert!(!doomed.exists());
     assert!(kept.join("file").exists());
+
+    std::fs::create_dir_all(doomed.join("locked")).unwrap();
+    std::fs::write(doomed.join("locked/file"), "").unwrap();
+    files.set_mode(remote(&doomed.join("locked")), 0o500).await.unwrap();
+    assert_eq!(files.mode(remote(&doomed.join("locked"))).await.unwrap(), 0o500);
+    let refused = files.remove(vec![remote(&doomed)]).await.unwrap_err();
+    assert!(refused.to_string().contains("Permission denied"), "{refused}");
+    assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 2, "the mark is gone");
+    files.set_mode(remote(&doomed.join("locked")), 0o700).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

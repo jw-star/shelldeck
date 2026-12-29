@@ -1,7 +1,6 @@
 //! The SFTP pane: folder tree, file list, and the actions on them.
 
 use std::{
-    cell::Cell,
     collections::{HashMap, HashSet},
     ops::Range,
     path::PathBuf,
@@ -15,7 +14,6 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
-        dialog::DialogButtonProps,
         h_flex,
         input::{Input, InputEvent, InputState},
         notification::Notification,
@@ -46,13 +44,18 @@ use crate::{
     },
 };
 
+mod changes;
 mod columns;
+mod edits;
 mod follow;
 mod pane;
+mod permissions;
 mod sort;
+mod tree_menu;
 mod visited;
 
 use columns::DragStart;
+use edits::Edit;
 use follow::Follow;
 use sort::{Order, sorted};
 use visited::{Chosen, Visited};
@@ -106,6 +109,9 @@ pub struct FilesView {
     expanded: HashSet<RemotePath>,
     address: Entity<InputState>,
     transfers: Entity<Transfers>,
+    /// Copies that are open in another program.
+    edits: Vec<Edit>,
+    next_edit: usize,
     visited: Entity<Visited>,
     layout: Entity<Layout>,
     follow: Follow,
@@ -173,6 +179,8 @@ impl FilesView {
             expanded: HashSet::new(),
             address,
             transfers,
+            edits: Vec::new(),
+            next_edit: 0,
             visited,
             layout,
             follow: Follow::default(),
@@ -380,8 +388,15 @@ impl FilesView {
 
     /// Lists the sub-folders of `path` for the tree, unless that is known or underway.
     fn load_branch(&mut self, path: RemotePath, cx: &mut Context<Self>) {
-        let is_known = self.branches.contains_key(&path) || self.busy.contains_key(&path);
-        let Some(files) = self.remote().filter(|_| !is_known) else {
+        if !self.branches.contains_key(&path) {
+            self.list_branch(path, cx);
+        }
+    }
+
+    /// The same again, for what may have changed. Shows what was known until then.
+    fn list_branch(&mut self, path: RemotePath, cx: &mut Context<Self>) {
+        let is_busy = self.busy.contains_key(&path);
+        let Some(files) = self.remote().filter(|_| !is_busy) else {
             return;
         };
         self.mark_busy(path.clone(), cx);
@@ -405,6 +420,13 @@ impl FilesView {
             });
         })
         .detach();
+    }
+
+    fn refresh_tree(&mut self, cx: &mut Context<Self>) {
+        self.branches.retain(|path, _| self.expanded.contains(path));
+        for path in self.expanded.clone() {
+            self.list_branch(path, cx);
+        }
     }
 
     fn tree_rows(&self) -> Vec<TreeRow> {
@@ -480,18 +502,6 @@ impl FilesView {
         });
     }
 
-    /// Opens a copy in the text editor. What is changed there stays there.
-    fn open_in_editor(&mut self, entry: &Entry, window: &mut Window, cx: &mut Context<Self>) {
-        match temporary_folder() {
-            Ok(folder) => {
-                self.start(Job::Edit { source: entry.path.clone(), folder }, cx);
-                let note = "会在系统编辑器里打开一份副本，在里面修改不会传回服务器";
-                window.push_notification(Notification::info(note), cx);
-            }
-            Err(error) => notify_error(format!("无法建立临时文件夹：{error}"), window, cx),
-        }
-    }
-
     pub fn download_here(&mut self, entry: Entry, cx: &mut Context<Self>) {
         self.download(vec![entry], downloads_dir(), cx);
     }
@@ -529,8 +539,7 @@ impl FilesView {
         }
     }
 
-    fn pick_uploads(&mut self, folders: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let target = self.folder.clone();
+    fn pick_uploads(&mut self, folders: bool, target: RemotePath, window: &mut Window, cx: &mut Context<Self>) {
         let dialog = rfd::AsyncFileDialog::new().set_title("选择要上传的内容");
         cx.spawn_in(window, async move |this, cx| {
             let picked =
@@ -551,99 +560,15 @@ impl FilesView {
     ) {
         match event {
             TransferEvent::Uploaded(folder) if *folder == self.folder => self.reload(window, cx),
-            TransferEvent::Uploaded(_) => {}
-        }
-    }
-
-    /// Runs a change on the server, then shows its result or its error.
-    fn change<F>(
-        &mut self,
-        failure: &'static str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        work: impl FnOnce(RemoteFiles) -> F,
-    ) where
-        F: Future<Output = Result<(), FileError>> + Send + 'static,
-    {
-        let Some(files) = self.remote() else {
-            return;
-        };
-        let changed = ssh::run(work(files));
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(changed) = changed.await else {
-                return;
-            };
-            let _ = this.update_in(cx, |this, window, cx| {
-                if let Err(error) = changed {
-                    notify_error(format!("{failure}：{error}"), window, cx);
+            TransferEvent::Uploaded(folder) => {
+                if self.branches.contains_key(folder) {
+                    self.list_branch(folder.clone(), cx);
                 }
-                // Even a failure may have changed something, such as a partly
-                // deleted folder.
-                this.branches.clear();
-                this.reload(window, cx);
-            });
-        })
-        .detach();
-    }
-
-    fn ask_new_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let folder = self.folder.clone();
-        let view = cx.weak_entity();
-        ask_name("新建文件夹", "", window, cx, move |name, window, cx| {
-            let path = folder.join(name);
-            let _ = view.update(cx, |this, cx| {
-                this.change("无法新建文件夹", window, cx, |files| async move {
-                    files.create_folder(path).await
-                });
-            });
-        });
-    }
-
-    fn ask_rename(&mut self, entry: Entry, window: &mut Window, cx: &mut Context<Self>) {
-        let old = entry.name.to_string_lossy().into_owned();
-        let folder = self.folder.clone();
-        let view = cx.weak_entity();
-        ask_name("重命名", &old.clone(), window, cx, move |name, window, cx| {
-            if name == old {
-                return;
             }
-            let (from, to) = (entry.path.clone(), folder.join(name));
-            let _ = view.update(cx, |this, cx| {
-                this.change("无法重命名", window, cx, |files| async move {
-                    files.rename(from, to).await
-                });
-            });
-        });
-    }
-
-    fn ask_delete(&mut self, entries: Vec<Entry>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(first) = entries.first() else {
-            return;
-        };
-        let title = if entries.len() == 1 {
-            format!("删除“{}”？", first.name.to_string_lossy())
-        } else {
-            format!("删除所选的 {} 项？", entries.len())
-        };
-        let view = cx.weak_entity();
-        confirm(
-            title,
-            "将从服务器上永久删除，文件夹会连同其中的内容一起删除，无法恢复。".to_owned(),
-            Answer::Destroy("删除"),
-            window,
-            cx,
-            move |window, cx| {
-                let entries = entries.clone();
-                let _ = view.update(cx, |this, cx| {
-                    this.change("删除失败", window, cx, |files| async move {
-                        for entry in entries {
-                            files.remove(entry.path).await?;
-                        }
-                        Ok(())
-                    });
-                });
-            },
-        );
+            TransferEvent::Copied { source, copy } => {
+                self.start_edit(source.clone(), copy.clone(), window, cx);
+            }
+        }
     }
 }
 
@@ -660,40 +585,6 @@ fn sub_folders(entries: &[Entry]) -> Vec<RemotePath> {
         .filter(|entry| entry.kind == EntryKind::Directory)
         .map(|entry| entry.path.clone())
         .collect()
-}
-
-fn ask_name(
-    title: &'static str,
-    initial: &str,
-    window: &mut Window,
-    cx: &mut App,
-    on_answer: impl Fn(String, &mut Window, &mut App) + 'static,
-) {
-    let initial = initial.to_owned();
-    let input = cx.new(|cx| InputState::new(window, cx).default_value(initial));
-    let on_answer = std::rc::Rc::new(on_answer);
-    let first_build = Cell::new(true);
-    window.open_alert_dialog(cx, move |dialog, window, cx| {
-        if first_build.replace(false) {
-            input.update(cx, |input, cx| input.focus(window, cx));
-        }
-        let (answer, field) = (on_answer.clone(), input.clone());
-        dialog
-            .title(title)
-            .child(Input::new(&input))
-            .button_props(
-                DialogButtonProps::default().ok_text("确定").cancel_text("取消").show_cancel(true),
-            )
-            .on_ok(move |_, window, cx| {
-                let name = field.read(cx).value().trim().to_owned();
-                if name.is_empty() || name.contains('/') || name == "." || name == ".." {
-                    notify_error("名称不能为空，也不能包含“/”", window, cx);
-                    return false;
-                }
-                answer(name, window, cx);
-                true
-            })
-    });
 }
 
 #[cfg(test)]
