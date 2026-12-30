@@ -271,7 +271,10 @@ mod tests {
 
     #[tokio::test]
     async fn an_unreachable_proxy_is_not_mistaken_for_the_server() {
-        let port = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+        // Taken but not listening, so that no other test gets the port meanwhile.
+        let taken = tokio::net::TcpSocket::new_v4().unwrap();
+        taken.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let port = taken.local_addr().unwrap().port();
         let result = proxy(ProxyKind::Socks5, port, None).connect("a", 22).await;
         assert!(matches!(result, Err(ProxyError::Unreachable(_))), "{result:?}");
     }
