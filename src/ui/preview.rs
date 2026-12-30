@@ -1,29 +1,39 @@
-//! Shows a remote file in the terminal's place, for reading and editing: as
-//! text with colors. It stays in memory and never reaches this computer's disk.
+//! A window for a remote file, for reading and editing: as text with colors.
+//! It stays in memory and never reaches this computer's disk.
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement,
-    KeyBinding, KeyDownEvent, Render, Subscription, Task, Window, actions,
+    AnyElement, AnyWindowHandle, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    IntoElement, KeyBinding, Render, SharedString, Subscription, Task, Window, actions,
     component::{
-        ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _,
+        ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, TitleBar, WindowExt as _,
         button::{Button, ButtonVariants as _},
         h_flex,
-        input::{Editor, EditorState, Escape, InputEvent, TabSize},
+        input::{Editor, EditorState, InputEvent, TabSize},
+        notification::Notification,
         v_flex,
     },
     div, prelude::*,
 };
 
-use super::{Answer, caption, confirm, confirm_discard, dp, files::FilesView, format, notify_error, workspace::FindInTerminal};
+use super::{
+    Answer, caption, confirm, confirm_discard, dp,
+    files::FilesView,
+    format, notify_error, settings_window,
+    workspace::{CloseTab, FindInTerminal, OpenSettings},
+};
 use crate::{
     assets,
     preview::{self, EDIT_LIMIT, Extent, Format, Part, Preview, TEXT_LIMIT, Text, indentation, language},
     shortcuts,
     ssh::{
         self,
-        sftp::{Entry, FileError, file_name},
+        sftp::{Entry, FileError, RemotePath, file_name},
     },
 };
+
+mod status;
+
+use status::Details;
 
 actions!(preview, [SavePreview]);
 
@@ -34,10 +44,9 @@ pub fn init(cx: &mut App) {
 }
 
 pub enum PreviewEvent {
-    /// Asks to be closed; there may be unsaved changes.
+    /// Its window is gone.
     Closed,
     Saved,
-    Download(Entry),
 }
 
 enum State {
@@ -60,6 +69,10 @@ struct Document {
 pub struct PreviewView {
     /// Has the connection, which may be a new one by the time of saving.
     files: Entity<FilesView>,
+    /// Tells apart files of the same name.
+    server: SharedString,
+    /// None until it is open.
+    window: Option<AnyWindowHandle>,
     entry: Entry,
     state: State,
     part: Part,
@@ -70,11 +83,14 @@ pub struct PreviewView {
     /// None for what can only be read.
     document: Option<Document>,
     is_changed: bool,
-    _typing: Option<Subscription>,
+    _editing: Option<[Subscription; 2]>,
     saving: Option<Task<()>>,
     size: u64,
     /// Size and the like, behind the name.
     facts: String,
+    details: Option<Details>,
+    /// Line and column, from 1.
+    cursor: (u32, u32),
     focus_handle: FocusHandle,
     reading: Task<()>,
 }
@@ -88,9 +104,12 @@ impl Focusable for PreviewView {
 }
 
 impl PreviewView {
-    pub fn new(files: Entity<FilesView>, entry: Entry, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut this = Self {
+    /// Reads nothing before [`Self::start`].
+    pub fn new(files: Entity<FilesView>, server: SharedString, entry: Entry, cx: &mut Context<Self>) -> Self {
+        Self {
             files,
+            server,
+            window: None,
             entry,
             state: State::Reading,
             part: Part::All,
@@ -98,15 +117,67 @@ impl PreviewView {
             is_loading_all: false,
             document: None,
             is_changed: false,
-            _typing: None,
+            _editing: None,
             saving: None,
             size: 0,
             facts: String::new(),
+            details: None,
+            cursor: (1, 1),
             focus_handle: cx.focus_handle(),
             reading: Task::ready(()),
+        }
+    }
+
+    /// Call when its window opens.
+    pub fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.window = Some(window.window_handle());
+        window.set_window_title(&format!("{} — {}", self.name(), self.server));
+        window.focus(&self.focus_handle, cx);
+        let view = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            // Without the view there is nothing to lose.
+            view.update(cx, |this, cx| this.ask_close(window, cx)).is_err()
+        });
+        self.read(window, cx);
+    }
+
+    pub fn path(&self) -> &RemotePath {
+        &self.entry.path
+    }
+
+    pub fn window_handle(&self) -> Option<AnyWindowHandle> {
+        self.window
+    }
+
+    fn ask_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // It has asked already.
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let Some(name) = self.unsaved() else {
+            return self.close(window, cx);
         };
-        this.read(window, cx);
-        this
+        let view = cx.weak_entity();
+        confirm_discard(&[name], window, cx, move |window, cx| {
+            // The tab may be closed already, and this window with it.
+            let _ = view.update(cx, |this, cx| this.close(window, cx));
+        });
+    }
+
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(PreviewEvent::Closed);
+        window.remove_window();
+    }
+
+    /// The progress is in the other window.
+    fn download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.files.read(cx).remote().is_none() {
+            return notify_error(OFFLINE, window, cx);
+        }
+        let entries = vec![self.entry.clone()];
+        if self.files.update(cx, |files, cx| files.download_here(entries, window, cx)) {
+            window.push_notification(Notification::info("开始下载，进度在主窗口的传输记录里"), cx);
+        }
     }
 
     /// The name of the file if something would be lost by closing it.
@@ -123,7 +194,7 @@ impl PreviewView {
             return self.read(window, cx);
         };
         let view = cx.weak_entity();
-        confirm_discard(name, window, cx, move |window, cx| {
+        confirm_discard(&[name], window, cx, move |window, cx| {
             // The preview may be closed already.
             let _ = view.update(cx, |this, cx| this.read(window, cx));
         });
@@ -142,23 +213,33 @@ impl PreviewView {
     /// Reads the file, again if it is on screen already.
     fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(files) = self.files.read(cx).remote() else {
-            return notify_error(OFFLINE, window, cx);
+            return self.read_nothing(window, cx);
         };
         let loaded = ssh::run(preview::load(files, self.entry.path.clone(), self.extent));
         self.is_loading_all = self.extent == Extent::Whole && self.part != Part::All;
         cx.notify();
         self.reading = cx.spawn_in(window, async move |this, cx| {
-            // Without an answer the connection is gone; the session view says so.
             let loaded = loaded.await;
             // The preview may be closed already.
             let _ = this.update_in(cx, |this, window, cx| {
                 this.is_loading_all = false;
                 cx.notify();
-                if let Ok(loaded) = loaded {
-                    this.show(loaded, window, cx);
+                match loaded {
+                    Ok(loaded) => this.show(loaded, window, cx),
+                    // Without an answer the connection is gone.
+                    Err(_) => this.read_nothing(window, cx),
                 }
             });
         });
+    }
+
+    /// What is on screen already stays.
+    fn read_nothing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.state {
+            State::Text(_) => notify_error(OFFLINE, window, cx),
+            State::Reading | State::Nothing(_) => self.state = State::Nothing(OFFLINE.into()),
+        }
+        cx.notify();
     }
 
     fn show(&mut self, loaded: Result<Preview, FileError>, window: &mut Window, cx: &mut Context<Self>) {
@@ -170,6 +251,7 @@ impl PreviewView {
             Err(error) => State::Nothing(format!("无法读取：{error}")),
             Ok(Preview { size, text, part, bytes }) => {
                 self.facts = facts(size, &text, part);
+                self.details = Some(Details::new(&self.entry.path, &text));
                 self.size = size;
                 self.document = text.format.map(|format| Document {
                     format,
@@ -180,11 +262,15 @@ impl PreviewView {
                 let shows_end = part == Part::End || self.part == Part::End;
                 self.part = part;
                 let editor = self.editor(text, shows_end, window, cx);
-                self._typing = Some(cx.subscribe(&editor, |this, _, event, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        this.compare(cx);
-                    }
-                }));
+                self._editing = Some([
+                    cx.subscribe(&editor, |this, _, event, cx| {
+                        if matches!(event, InputEvent::Change) {
+                            this.compare(cx);
+                        }
+                    }),
+                    cx.observe(&editor, |this, editor, cx| this.follow_cursor(&editor, cx)),
+                ]);
+                self.follow_cursor(&editor, cx);
                 State::Text(editor)
             }
         };
@@ -220,6 +306,16 @@ impl PreviewView {
             }
         });
         editor
+    }
+
+    fn follow_cursor(&mut self, editor: &Entity<EditorState>, cx: &mut Context<Self>) {
+        let position = editor.read(cx).cursor_position();
+        let cursor = (position.line + 1, position.character + 1);
+        // The editor also reports every blink.
+        if cursor != self.cursor {
+            self.cursor = cursor;
+            cx.notify();
+        }
     }
 
     /// Undoing everything counts as unchanged.
@@ -284,6 +380,7 @@ impl PreviewView {
             Ok(()) => {
                 let decoded = Text::decode(&bytes, Part::All);
                 self.facts = facts(bytes.len() as u64, &decoded, Part::All);
+                self.details = Some(Details::new(&self.entry.path, &decoded));
                 (document.saved, document.bytes) = (text, Some(bytes));
                 // There may have been typing meanwhile.
                 self.compare(cx);
@@ -309,6 +406,22 @@ impl PreviewView {
         });
     }
 
+    fn render_title(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        TitleBar::new().child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_3()
+                .px_3()
+                .child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(self.name()))
+                .child(caption(self.server.clone(), cx).min_w_0().truncate())
+                .when(self.is_changed, |title| {
+                    let note = if self.saving.is_some() { "正在保存…" } else { "● 未保存" };
+                    title.child(caption(note, cx).flex_none().text_color(cx.theme().warning))
+                }),
+        )
+    }
+
     fn render_bar(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let editor = match &self.state {
             State::Text(editor) => Some(editor.clone()),
@@ -329,19 +442,7 @@ impl PreviewView {
                 h_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap_3()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.name()),
-                    )
-                    .child(caption(self.facts.clone(), cx).flex_none())
-                    .when(self.is_changed, |title| {
-                        let note = if self.saving.is_some() { "正在保存…" } else { "● 未保存" };
-                        title.child(caption(note, cx).flex_none().text_color(cx.theme().warning))
-                    }),
+                    .child(caption(self.facts.clone(), cx).min_w_0().truncate()),
             )
             .when(self.can_load_all(), |bar| {
                 bar.child(
@@ -397,11 +498,7 @@ impl PreviewView {
             )
             .child(
                 button("download-preview", Icon::empty().path(assets::DOWNLOAD), "下载")
-                    .on_click(cx.listener(|this, _, _, cx| cx.emit(PreviewEvent::Download(this.entry.clone())))),
-            )
-            .child(
-                button("close-preview", IconName::Close.into(), "回到终端（Esc）")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Closed))),
+                    .on_click(cx.listener(|this, _, window, cx| this.download(window, cx))),
             )
     }
 
@@ -445,7 +542,7 @@ fn facts(size: u64, text: &Text, part: Part) -> String {
         None if !part.is_empty() => " · 只读",
         None => " · 只读，因为保存会改动其他内容",
     };
-    format!("{} · {}{part}{damage}{mode}", format::bytes(size), text.encoding)
+    format!("{}{part}{damage}{mode}", format::bytes(size))
 }
 
 impl Render for PreviewView {
@@ -455,8 +552,10 @@ impl Render for PreviewView {
             .key_context(CONTEXT)
             .track_focus(&self.focus_handle)
             .bg(cx.theme().background)
-            // The editor passes this on when it has nothing to close itself.
-            .on_action(cx.listener(|_, _: &Escape, _, cx| cx.emit(PreviewEvent::Closed)))
+            .text_color(cx.theme().foreground)
+            // The shortcut means the tab elsewhere.
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| this.ask_close(window, cx)))
+            .on_action(cx.listener(|_, _: &OpenSettings, window, cx| settings_window::open(window, cx)))
             .on_action(cx.listener(|this, _: &SavePreview, window, cx| this.save(false, window, cx)))
             // The shortcut means the terminal elsewhere.
             .on_action(cx.listener(|this, _: &FindInTerminal, _, cx| {
@@ -464,13 +563,9 @@ impl Render for PreviewView {
                     editor.update(cx, |editor, cx| editor.open_search(false, cx));
                 }
             }))
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    cx.emit(PreviewEvent::Closed);
-                }
-            }))
+            .child(self.render_title(cx))
             .child(self.render_bar(cx))
             .child(div().flex_1().min_h_0().child(self.render_body(cx)))
+            .children(self.render_status(cx))
     }
 }

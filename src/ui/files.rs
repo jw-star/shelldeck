@@ -521,10 +521,10 @@ impl FilesView {
     }
 
     /// Downloads to the folder from the settings, without asking.
-    pub fn download_here(&mut self, entries: Vec<Entry>, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(folder) = self.download_folder(window, cx) {
-            self.download(entries, folder, cx);
-        }
+    /// Returns whether it was started.
+    pub fn download_here(&mut self, entries: Vec<Entry>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let folder = self.download_folder(window, cx);
+        folder.map(|folder| self.download(entries, folder, cx)).is_some()
     }
 
     /// A folder chosen in the settings may be gone, or on a disk that is.

@@ -5,7 +5,7 @@ mod language;
 mod text;
 
 use crate::ssh::sftp::{FileError, RemoteFiles, RemotePath, file_name};
-pub use language::language;
+pub use language::{language, language_name};
 pub use text::{Format, Text, indentation};
 
 /// Of a longer text only a part is read at first.

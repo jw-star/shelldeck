@@ -1,5 +1,9 @@
 //! Which language a file is in, by its name or first line.
 
+use std::sync::LazyLock;
+
+use two_face::re_exports::syntect::parsing::SyntaxSet;
+
 /// Whole names that say more than what is behind their last dot.
 const NAMES: [&str; 14] = [
     "cmakelists.txt", "cmakecache.txt", "requirements.txt", "requirements.in", "resolv.conf",
@@ -22,6 +26,17 @@ pub fn language(name: &str, text: &str) -> String {
         Some("javascript") if name.ends_with("ts") => "ts".into(),
         Some(language) => language.into(),
         None => by_name(&name).to_owned(),
+    }
+}
+
+/// What to call a result of [`language`], looked up the way the editor does.
+pub fn language_name(language: &str) -> String {
+    static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_newlines);
+    match SYNTAXES.find_syntax_by_token(language).map(|syntax| syntax.name.as_str()) {
+        None | Some("Plain Text") => "纯文本".into(),
+        Some("Bourne Again Shell (bash)") => "Bash".into(),
+        Some("log") => "日志".into(),
+        Some(name) => name.into(),
     }
 }
 
@@ -84,14 +99,6 @@ fn script(first_line: &str) -> Option<&'static str> {
 mod tests {
     use super::*;
 
-    /// The languages the editor has, looked up the way it does.
-    fn known(name: &str, text: &str) -> String {
-        static SYNTAXES: std::sync::LazyLock<two_face::re_exports::syntect::parsing::SyntaxSet> =
-            std::sync::LazyLock::new(two_face::syntax::extra_newlines);
-        let token = language(name, text);
-        SYNTAXES.find_syntax_by_token(&token).map_or("none".into(), |syntax| syntax.name.clone())
-    }
-
     #[test]
     fn a_huge_line_is_not_colored() {
         let short = "{}\n".repeat(LONGEST_LINE);
@@ -133,14 +140,14 @@ mod tests {
             ("main.tf", "Terraform"),
             ("pom.xml", "XML"),
             ("README.md", "Markdown"),
-            (".bashrc", "Bourne Again Shell (bash)"),
-            ("profile", "Bourne Again Shell (bash)"),
-            ("deploy.sh", "Bourne Again Shell (bash)"),
-            ("app.log.1", "log"),
-            ("notes.txt", "none"),
-            ("what.is-this", "none"),
+            (".bashrc", "Bash"),
+            ("profile", "Bash"),
+            ("deploy.sh", "Bash"),
+            ("app.log.1", "日志"),
+            ("notes.txt", "纯文本"),
+            ("what.is-this", "纯文本"),
         ] {
-            assert_eq!(known(name, ""), expected, "{name}");
+            assert_eq!(language_name(&language(name, "")), expected, "{name}");
         }
     }
 

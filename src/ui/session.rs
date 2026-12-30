@@ -46,9 +46,11 @@ use crate::{
 };
 
 mod center;
+mod previews;
 mod silence;
 mod status;
 
+use previews::OpenPreview;
 pub use status::Status;
 
 const VITALS_WIDTH: Pixels = px(236.);
@@ -68,12 +70,10 @@ enum Phase {
     Ended(SharedString),
 }
 
-/// The table or file that takes the terminal's place while it is open.
+/// The table that takes the terminal's place while it is open.
 struct OpenDetails {
-    /// `None` for a file.
-    details: Option<Details>,
+    details: Details,
     view: AnyView,
-    preview: Option<Entity<PreviewView>>,
     focus_handle: FocusHandle,
     _closed: Subscription,
 }
@@ -90,6 +90,7 @@ pub struct SessionView {
     bar: Entity<CommandBar>,
     search: Option<(Entity<SearchBar>, Subscription)>,
     details: Option<OpenDetails>,
+    previews: Vec<OpenPreview>,
     phase: Phase,
     /// Save the secret to the keychain once it has worked.
     remember: bool,
@@ -134,26 +135,22 @@ impl SessionView {
             cx.subscribe_in(&terminal, window, Self::on_terminal_event),
             cx.subscribe_in(&files, window, |this, _, event, window, cx| match event {
                 FilesEvent::OpenInTerminal(command) => {
-                    let command = command.clone();
-                    this.leave_details(window, cx, move |this, window, cx| {
-                        if this.enter_command(&command, true, window, cx) {
-                            this.focus_terminal(window, cx);
-                        }
-                    });
+                    this.close_details(cx);
+                    if this.enter_command(command, true, window, cx) {
+                        this.focus_terminal(window, cx);
+                    }
                 }
-                FilesEvent::Preview(entry) => {
-                    let entry = entry.clone();
-                    this.leave_details(window, cx, move |this, window, cx| {
-                        this.open_preview(entry.clone(), window, cx);
-                    });
-                }
+                FilesEvent::Preview(entry) => this.open_preview(entry.clone(), window, cx),
             }),
             cx.subscribe_in(&bar, window, Self::on_bar_event),
             cx.subscribe_in(&vitals, window, |this, _, event, window, cx| match event {
                 VitalsEvent::DetailsClicked(details) => this.toggle_details(*details, window, cx),
             }),
             cx.observe(&layout, |_, _, cx| cx.notify()),
-            cx.on_release(|this, _| this.disconnect()),
+            cx.on_release(|this, cx| {
+                this.close_previews(cx);
+                this.disconnect();
+            }),
         ];
         let mut this = Self {
             target,
@@ -166,6 +163,7 @@ impl SessionView {
             bar,
             search: None,
             details: None,
+            previews: Vec::new(),
             phase: Phase::Connecting,
             remember: false,
             had_saved_secret: false,
@@ -236,28 +234,23 @@ impl SessionView {
 
     /// Opens the history popup. It hangs on the bar, so that has to be there.
     pub fn toggle_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.leave_details(window, cx, |this, window, cx| {
-            if !this.layout.read(cx).show_bar {
-                this.layout.update(cx, |layout, cx| layout.toggle_bar(cx));
-            }
-            this.bar.update(cx, |bar, cx| bar.toggle_history(window, cx));
-        });
+        self.close_details(cx);
+        if !self.layout.read(cx).show_bar {
+            self.layout.update(cx, |layout, cx| layout.toggle_bar(cx));
+        }
+        self.bar.update(cx, |bar, cx| bar.toggle_history(window, cx));
     }
 
     pub fn toggle_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.leave_details(window, cx, |this, window, cx| {
-            if this.layout.read(cx).show_bar {
-                this.focus_terminal(window, cx);
-            }
-            this.layout.update(cx, |layout, cx| layout.toggle_bar(cx));
-        });
+        self.close_details(cx);
+        if self.layout.read(cx).show_bar {
+            self.focus_terminal(window, cx);
+        }
+        self.layout.update(cx, |layout, cx| layout.toggle_bar(cx));
     }
 
     pub fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.leave_details(window, cx, Self::show_search);
-    }
-
-    fn show_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_details(cx);
         if self.search.is_none() {
             let search = cx.new(|cx| SearchBar::new(self.terminal.clone(), window, cx));
             let closed =
@@ -374,8 +367,7 @@ impl SessionView {
         {
             store_secret(profile.id.clone(), SecretChange::Set(secret.clone()), window, cx);
         }
-        // A file that is still open has the focus already.
-        let had_focus = self.is_focused(window, cx) && self.details.is_none();
+        let had_focus = self.is_focused(window, cx);
         self.set_phase(Phase::Connected(session), cx);
         self.watch_silence(cx);
         cx.emit(SessionEvent::Connected);
@@ -389,7 +381,7 @@ impl SessionView {
         window.focused(cx).is_none_or(|focused| {
             focused == self.focus_handle(cx)
                 || focused == self.terminal.focus_handle(cx)
-                // A preview has fields of its own.
+                // A table has fields of its own.
                 || self.details.as_ref().is_some_and(|open| open.focus_handle.contains_focused(window, cx))
         })
     }
@@ -484,8 +476,8 @@ impl SessionView {
     fn end(&mut self, notice: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.terminal.update(cx, |terminal, cx| terminal.print_notice(notice, cx));
         self.disconnect();
-        // Unsaved changes can be saved after reconnecting.
-        if self.details.is_some() && self.unsaved(cx).is_none() {
+        // Files stay open: they can be saved after reconnecting.
+        if self.details.is_some() {
             let had_focus = self.is_focused(window, cx);
             self.close_details(cx);
             if had_focus {
@@ -610,7 +602,7 @@ impl Render for SessionView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let overlay = self.render_overlay(cx);
         let ended = self.render_ended(cx);
-        // Over an open file as well, for reconnecting.
+        // Over a table as well, for reconnecting.
         let (overlay, details_overlay) =
             if self.details.is_some() { (None, overlay) } else { (overlay, None) };
         let show_bar = self.layout.read(cx).show_bar;

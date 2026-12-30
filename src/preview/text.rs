@@ -8,6 +8,8 @@ use super::Part;
 pub struct Text {
     pub text: String,
     pub encoding: &'static str,
+    /// What the lines end with.
+    pub ending: &'static str,
     /// Some bytes made no sense and show as "�".
     pub is_damaged: bool,
     /// How to write it back. None if that would change more than was edited.
@@ -60,9 +62,23 @@ impl Text {
     pub fn decode(bytes: &[u8], part: Part) -> Self {
         let (raw, format, is_damaged) = decode(whole_lines(bytes, part));
         let text = clean(&raw);
+        let ending = line_ending(&raw);
         let encoding = if format.encoding == GB18030 { "GBK" } else { format.encoding.name() };
         let format = Some(format).filter(|format| part == Part::All && format.encode(&text) == bytes);
-        Self { text, encoding, is_damaged, format }
+        Self { text, encoding, ending, is_damaged, format }
+    }
+}
+
+/// A single line has none, and gets what new lines will have.
+fn line_ending(text: &str) -> &'static str {
+    let both = text.matches("\r\n").count();
+    let newlines = text.matches('\n').count() - both;
+    let returns = text.matches('\r').count() - both;
+    match (newlines > 0, both > 0, returns > 0) {
+        (_, false, false) => "LF",
+        (false, true, false) => "CRLF",
+        (false, false, true) => "CR",
+        _ => "换行符混用",
     }
 }
 
@@ -162,6 +178,16 @@ mod tests {
         assert_eq!(decoded("端口".as_bytes(), Part::All), ("端口".into(), "UTF-8"));
         assert_eq!(decoded(b"\xff\xfea\0\n\0", Part::All), ("a\n".into(), "UTF-16LE"));
         assert_eq!(decoded(b"\xef\xbb\xbfa", Part::All), ("a".into(), "UTF-8"));
+    }
+
+    #[test]
+    fn line_endings_are_told_apart() {
+        for (bytes, expected) in [
+            (b"a".as_slice(), "LF"), (b"a\nb\n", "LF"), (b"a\r\nb\r\n", "CRLF"), (b"a\rb", "CR"),
+            (b"a\r\nb\n", "换行符混用"), (b"a\rb\n", "换行符混用"), (b"\xff\xfea\0\r\0\n\0", "CRLF"),
+        ] {
+            assert_eq!(Text::decode(bytes, Part::All).ending, expected, "{bytes:?}");
+        }
     }
 
     #[test]

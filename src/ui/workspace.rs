@@ -125,7 +125,8 @@ impl Workspace {
         window.on_window_should_close(cx, move |window, cx| {
             // Without the view there is nothing to lose.
             view.update(cx, |this, cx| {
-                this.leave_all(window, cx, |window, _| window.remove_window());
+                // The windows of files are of no use without this one.
+                this.leave_all(window, cx, |_, cx| cx.quit());
             })
             .is_err()
         });
@@ -220,13 +221,14 @@ impl Workspace {
         let Some(tab) = index.checked_sub(1).and_then(|tab| self.tabs.get(tab)) else {
             return;
         };
-        let Some(name) = tab.view.read(cx).unsaved_anywhere(cx) else {
+        let unsaved = tab.view.read(cx).unsaved(cx);
+        if unsaved.is_empty() {
             return self.close(index, window, cx);
-        };
+        }
         let session = tab.view.clone();
         self.select(index, window, cx);
         let view = cx.weak_entity();
-        confirm_discard(name, window, cx, move |window, cx| {
+        confirm_discard(&unsaved, window, cx, move |window, cx| {
             // The window may be gone, and the tab may have moved.
             let _ = view.update(cx, |this, cx| {
                 if let Some(tab) = this.tabs.iter().position(|tab| tab.view == session) {
@@ -243,20 +245,16 @@ impl Workspace {
         cx: &mut Context<Self>,
         leave: impl Fn(&mut Window, &mut App) + 'static,
     ) {
-        let unsaved: Vec<(usize, String)> = self
-            .tabs
-            .iter()
-            .enumerate()
-            .filter_map(|(index, tab)| Some((index + 1, tab.view.read(cx).unsaved_anywhere(cx)?)))
-            .collect();
-        let Some((index, _)) = unsaved.first() else {
+        let unsaved: Vec<_> = self.tabs.iter().map(|tab| tab.view.read(cx).unsaved(cx)).collect();
+        let Some(first) = unsaved.iter().position(|names| !names.is_empty()) else {
             return leave(window, cx);
         };
+        // The question is here, and a file's window may be in front.
+        window.activate_window();
         // One question at a time.
         if !window.has_active_dialog(cx) {
-            self.select(*index, window, cx);
-            let names: Vec<String> = unsaved.into_iter().map(|(_, name)| name).collect();
-            confirm_discard(names.join("”、“"), window, cx, leave);
+            self.select(first + 1, window, cx);
+            confirm_discard(&unsaved.concat(), window, cx, leave);
         }
     }
 

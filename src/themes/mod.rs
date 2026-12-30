@@ -100,6 +100,7 @@ pub fn choose(look: Option<&'static Look>, window: &Window, cx: &mut App) -> std
 pub fn system_changed(window: &Window, cx: &mut App) {
     if chosen(cx).is_none() {
         apply(window.appearance(), cx);
+        cx.refresh_windows();
     }
 }
 

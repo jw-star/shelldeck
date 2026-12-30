@@ -63,7 +63,7 @@ pub fn run() {
         ]);
         cx.on_action(|_: &HideApp, cx| cx.hide());
         cx.set_menus(menus());
-        // There is only one window, and nothing to do without it.
+        // Closing the main window quits. This is for when it goes another way.
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
