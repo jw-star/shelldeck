@@ -85,6 +85,8 @@ pub struct Preferences {
     /// None is the system's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub download_folder: Option<PathBuf>,
+    /// Every day, by itself.
+    pub check_updates: bool,
 }
 
 impl Default for Preferences {
@@ -98,6 +100,7 @@ impl Default for Preferences {
             scrollback: 10_000,
             interface_size: InterfaceSize::default(),
             download_folder: None,
+            check_updates: true,
         }
     }
 }

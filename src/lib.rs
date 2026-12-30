@@ -15,3 +15,4 @@ pub mod store;
 pub mod term;
 pub mod themes;
 pub mod ui;
+pub mod updates;

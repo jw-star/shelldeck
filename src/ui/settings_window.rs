@@ -24,10 +24,13 @@ use crate::{
     preferences::{
         self, Current, CursorShape, DEFAULT_FONT, InterfaceSize, LineSpacing, Preferences,
     },
+    updates::Updates,
 };
 
+mod updates;
+
 const WIDTH: f32 = 520.;
-const FOLDER_WIDTH: f32 = 340.;
+const FOLDER_WIDTH: f32 = 330.;
 const FOLDER_TEXT: f32 = 12.5;
 const FONT_MENU_HEIGHT: f32 = 320.;
 /// What the window needs around the settings: the title and margins.
@@ -48,7 +51,7 @@ pub struct SettingsView {
     /// None while they are being looked for.
     fonts: Option<Vec<SharedString>>,
     _search: Task<()>,
-    _changes: Subscription,
+    _changes: [Subscription; 2],
 }
 
 /// Opens the window, unless there is something else to answer first.
@@ -117,7 +120,12 @@ fn section(title: &'static str, rows: Vec<AnyElement>, cx: &App) -> impl IntoEle
         }))
 }
 
-fn row(label: &'static str, note: Option<&'static str>, control: impl IntoElement, cx: &App) -> AnyElement {
+fn row(
+    label: impl Into<SharedString>,
+    note: Option<SharedString>,
+    control: impl IntoElement,
+    cx: &App,
+) -> AnyElement {
     h_flex()
         .min_h(dp(44.))
         .py_1p5()
@@ -127,7 +135,7 @@ fn row(label: &'static str, note: Option<&'static str>, control: impl IntoElemen
                 .flex_1()
                 .min_w(dp(120.))
                 .text_sm()
-                .child(label)
+                .child(label.into())
                 .children(note.map(|note| caption(note, cx))),
         )
         .child(control)
@@ -153,7 +161,10 @@ impl SettingsView {
                 cx.notify();
             });
         });
-        let changes = cx.observe_global::<Current>(|_, cx| cx.notify());
+        let changes = [
+            cx.observe_global::<Current>(|_, cx| cx.notify()),
+            cx.observe_global::<Updates>(|_, cx| cx.notify()),
+        ];
         Self { fonts: None, _search: search, _changes: changes }
     }
 
@@ -254,8 +265,8 @@ impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let preferences = preferences::current(cx).clone();
         let terminal = vec![
-            row("字体", Some("文件预览也用它"), self.render_font(cx), cx),
-            row("字号", Some("终端里也可以用快捷键放大、缩小"), self.render_size(&preferences), cx),
+            row("字体", Some("文件预览也用它".into()), self.render_font(cx), cx),
+            row("字号", Some("终端里也可以用快捷键放大、缩小".into()), self.render_size(&preferences), cx),
             row(
                 "行距",
                 None,
@@ -266,7 +277,7 @@ impl Render for SettingsView {
             ),
             row(
                 "光标样式",
-                Some("程序自己指定时，以程序的为准"),
+                Some("程序自己指定时，以程序的为准".into()),
                 choice("cursor", CURSORS, preferences.cursor, |old, cursor| Preferences { cursor, ..old }),
                 cx,
             ),
@@ -285,7 +296,7 @@ impl Render for SettingsView {
             ),
             row(
                 "保留行数",
-                Some("越多越占内存，新开的标签生效"),
+                Some("越多越占内存，新开的标签生效".into()),
                 choice("scrollback", SCROLLBACKS, preferences.scrollback, |old, scrollback| {
                     Preferences { scrollback, ..old }
                 }),
@@ -294,22 +305,25 @@ impl Render for SettingsView {
         ];
         let interface = vec![row(
             "界面字号",
-            Some("菜单、文件列表和监控栏"),
+            Some("菜单、文件列表和监控栏".into()),
             choice("interface", SIZES, preferences.interface_size, |old, interface_size| {
                 Preferences { interface_size, ..old }
             }),
             cx,
         )];
         let files = vec![row("默认下载位置", None, self.render_folder(&preferences, cx), cx)];
+        let news = crate::updates::news(cx).map(|release| updates::news(release, cx));
         let room = window.viewport_size().height - scaled(OUTSIDE, cx);
         div().max_h(room.max(px(160.))).child(
             v_flex()
                 .gap_5()
                 // Clear of the scroll bar.
-                .pr_3()
+                .pr_5()
+                .children(news.map(|news| section("新版本", vec![news], cx)))
                 .child(section("终端", terminal, cx))
                 .child(section("界面", interface, cx))
-                .child(section("文件", files, cx)),
+                .child(section("文件", files, cx))
+                .child(section("更新", updates::rows(&preferences, cx), cx)),
         )
         .overflow_y_scrollbar()
     }

@@ -23,11 +23,12 @@ use super::{
 use crate::{
     assets,
     files::data_dir,
+    preferences,
     settings::SettingsStore,
     shortcuts,
     ssh::{Target, hostkeys::HostKeyStore},
     store::{Profile, Store},
-    themes,
+    themes, updates,
 };
 
 actions!(
@@ -117,6 +118,8 @@ impl Workspace {
                 themes::system_changed(window, cx);
             }),
             cx.observe(&layout, |_, _, cx| cx.notify()),
+            cx.observe_global::<updates::Updates>(|_, cx| cx.notify()),
+            cx.observe_global::<preferences::Current>(|_, cx| cx.notify()),
             cx.observe_window_bounds(window, |this, window, cx| {
                 this.layout.update(cx, |layout, cx| layout.window_changed(window, cx));
             }),
@@ -425,14 +428,7 @@ impl Workspace {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .when(self.active == 0, |button| button.pr_2())
                     .child(theme_button())
-                    .child(
-                        Button::new("settings")
-                            .ghost()
-                            .small()
-                            .icon(IconName::Settings)
-                            .tooltip(shortcuts::SETTINGS.tip("设置"))
-                            .on_click(|_, window, cx| settings_window::open(window, cx)),
-                    ),
+                    .child(settings_button(cx)),
             )
             .children(panes)
     }
@@ -455,6 +451,27 @@ impl Workspace {
             self.tabs[index].view.update(cx, act);
         }
     }
+}
+
+/// With a dot while there is a new version to tell about.
+fn settings_button(cx: &App) -> impl IntoElement + use<> {
+    let news = updates::reminder(cx).map(|release| format!("设置（有新版本 {}）", release.version));
+    let has_news = news.is_some();
+    div()
+        .relative()
+        .child(
+            Button::new("settings")
+                .ghost()
+                .small()
+                .icon(IconName::Settings)
+                .tooltip(shortcuts::SETTINGS.tip(news.as_deref().unwrap_or("设置")))
+                .on_click(|_, window, cx| settings_window::open(window, cx)),
+        )
+        .when(has_news, |button| {
+            button.child(
+                div().absolute().top(dp(3.)).right(dp(3.)).size(dp(6.)).rounded_full().bg(cx.theme().danger),
+            )
+        })
 }
 
 impl Render for Workspace {

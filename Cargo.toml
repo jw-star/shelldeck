@@ -26,6 +26,8 @@ tokio-socks = "0.5.3"
 base64 = "0.22"
 encoding_rs = "0.8"
 tempfile = "3"
+# With the encryption and the proxy of the system.
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "system-proxy"] }
 # The languages behind the "syntect" feature, for their names.
 two-face = { version = "0.4", default-features = false, features = ["syntect-fancy"] }
 

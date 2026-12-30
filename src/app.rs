@@ -13,7 +13,7 @@ use crate::{
     ssh::{AuthMethod, Target, hostkeys::HostKeyStore},
     settings::SettingsStore,
     store::Store,
-    term, themes,
+    term, themes, updates,
     ui::{
         self, connections::NewConnection,
         session::parse_address,
@@ -56,6 +56,7 @@ pub fn run() {
         let settings = SettingsStore::new(files::data_dir().join("settings.json"));
         preferences::init(settings.clone(), cx);
         themes::init(settings, cx);
+        updates::init(cx);
         cx.bind_keys([
             KeyBinding::new(shortcuts::QUIT.keys(), Quit, None),
             #[cfg(target_os = "macos")]
