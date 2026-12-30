@@ -1,6 +1,6 @@
 # ShellDeck
 
-macOS（Apple Silicon）和 Windows 上的 SSH 客户端：终端、文件和服务器监控放在一个窗口里。用 Rust 和 GPUI 写成。
+macOS 和 Windows 上的 SSH 客户端：终端、文件和服务器监控放在一个窗口里。用 Rust 和 GPUI 写成。
 
 [下载最新版](https://github.com/jw-star/shelldeck/releases/latest) · [快捷键](#快捷键) · [数据和安全](#数据和安全) · [已知限制](#已知限制)
 
@@ -34,7 +34,9 @@ macOS（Apple Silicon）和 Windows 上的 SSH 客户端：终端、文件和服
 
 程序没有苹果或微软认证的签名，第一次打开需要手动放行。
 
-**macOS 12 以上，仅 Apple Silicon**
+**macOS 12 以上**
+
+M 系列芯片下载 `macos-arm64.dmg`，Intel 芯片下载 `macos-intel.dmg`。不确定的话，点屏幕左上角的苹果菜单 →“关于本机”查看。
 
 1. 打开 dmg，把 ShellDeck 拖进“应用程序”，然后打开它。
 2. 看到无法验证的提示时点“完成”，不要点“移到废纸篓”。
@@ -103,6 +105,8 @@ Windows 上 Ctrl+C 仍然是中断命令。程序在 vim、top 等里接管鼠�
 ```bash
 cargo run
 cargo test
+scripts/dmg.sh           # 给这台 Mac 的芯片打包
+scripts/dmg.sh x86_64    # Intel 版，先运行 rustup target add x86_64-apple-darwin
 ```
 
 `src/ssh/` 是连接、SFTP 和监控，`src/term/` 是终端，`src/ui/` 是界面，`src/themes/` 是配色。
