@@ -6,12 +6,24 @@ pub(super) fn palette(cx: &App) -> &'static Palette {
     &crate::themes::current(cx).terminal
 }
 
-pub(super) fn terminal_font(bold: bool, italic: bool) -> Font {
-    Font {
-        fallbacks: Some(FontFallbacks::from_fonts(CJK_FALLBACKS.map(String::from).to_vec())),
-        weight: if bold { FontWeight::BOLD } else { FontWeight::NORMAL },
-        style: if italic { FontStyle::Italic } else { FontStyle::Normal },
-        ..font(FONT_FAMILY)
+pub(super) struct Face {
+    family: SharedString,
+    pub size: Pixels,
+}
+
+impl Face {
+    pub fn current(cx: &App) -> Self {
+        let size = preferences::current(cx).font_size;
+        Self { family: preferences::font(cx).clone(), size: px(size.into()) }
+    }
+
+    pub fn font(&self, bold: bool, italic: bool) -> Font {
+        Font {
+            fallbacks: Some(FontFallbacks::from_fonts(CJK_FALLBACKS.map(String::from).to_vec())),
+            weight: if bold { FontWeight::BOLD } else { FontWeight::NORMAL },
+            style: if italic { FontStyle::Italic } else { FontStyle::Normal },
+            ..font(self.family.clone())
+        }
     }
 }
 
@@ -48,14 +60,14 @@ pub(super) struct Painted {
 pub(super) fn shape(
     text: &str,
     style: TextStyle,
-    font_size: Pixels,
+    face: &Face,
     cell_width: Option<Pixels>,
     window: &Window,
 ) -> ShapedLine {
     let color = to_hsla(style.color);
     let run = TextRun {
         len: text.len(),
-        font: terminal_font(style.bold, style.italic),
+        font: face.font(style.bold, style.italic),
         color,
         background_color: None,
         underline: (style.underline != Underline::None).then(|| UnderlineStyle {
@@ -69,17 +81,17 @@ pub(super) fn shape(
     };
     window
         .text_system()
-        .shape_line(SharedString::from(text.to_owned()), font_size, &[run], cell_width)
+        .shape_line(SharedString::from(text.to_owned()), face.size, &[run], cell_width)
 }
 
 pub(super) fn prepare(view: &Entity<TerminalView>, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Painted {
     let palette = palette(cx);
     let (metrics, matches) =
-        view.update(cx, |view, _| (view.fit(bounds, window), view.visible_matches()));
+        view.update(cx, |view, cx| (view.fit(bounds, window, cx), view.visible_matches()));
     let view = view.read(cx);
     let focused = view.focus_handle.is_focused(window) && window.is_window_active();
     let frame = Frame::new(&view.model, palette, focused && view.preedit.is_empty(), &matches);
-    let font_size = px(view.font_size);
+    let face = Face::current(cx);
     let text = frame
         .segments
         .iter()
@@ -89,7 +101,7 @@ pub(super) fn prepare(view: &Entity<TerminalView>, bounds: Bounds<Pixels>, windo
             let line = shape(
                 &segment.text,
                 segment.style,
-                font_size,
+                &face,
                 batched.then_some(metrics.cell_width),
                 window,
             );
@@ -108,7 +120,7 @@ pub(super) fn prepare(view: &Entity<TerminalView>, bounds: Bounds<Pixels>, windo
                 underline: Underline::Straight,
                 strikeout: false,
             };
-            let line = shape(&view.preedit, style, font_size, None, window);
+            let line = shape(&view.preedit, style, &face, None, window);
             let mut area = cell_bounds(bounds, metrics, column, row, 1);
             area.size.width = line.width();
             // Near the right edge, slide left rather than run off the grid.

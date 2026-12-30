@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 
-use gpui_kit::{Div, Pixels, div, prelude::*, px};
+use gpui_kit::{Div, div, prelude::*};
 use tokio::sync::mpsc;
 
 use super::{CellText, ColumnKind, Details, Row, Sort, Wording, fixed};
@@ -81,7 +81,7 @@ impl Row for Port {
         Column::Download,
     ];
     const FIRST_SORT: Sort<Column> = Sort { by: Column::Port, descending: false };
-    const MIN_WIDTH: Pixels = px(730.);
+    const MIN_WIDTH: f32 = 730.;
     const WORDING: Wording = Wording {
         title: "网络",
         reading: "正在读取端口和连接…",

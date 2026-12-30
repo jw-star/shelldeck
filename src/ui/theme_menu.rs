@@ -11,7 +11,7 @@ use gpui_kit::{
     div, prelude::*, px, rgb,
 };
 
-use super::notify_error;
+use super::{dp, notify_error};
 use crate::themes::{self, LOOKS, Look};
 
 pub fn theme_button() -> impl IntoElement {
@@ -49,17 +49,17 @@ fn entry(look: &'static Look) -> impl IntoElement {
     let tones = &look.tones;
     let sample = h_flex()
         .flex_none()
-        .gap(px(3.))
-        .p(px(4.))
+        .gap(dp(3.))
+        .p(dp(4.))
         .rounded(px(4.))
         .border_1()
         .border_color(rgb(tones.line))
         .bg(rgb(tones.page))
         .children(
             [tones.primary, tones.meter, tones.good, tones.bad]
-                .map(|color| div().size(px(7.)).rounded_full().bg(rgb(color))),
+                .map(|color| div().size(dp(7.)).rounded_full().bg(rgb(color))),
         );
-    h_flex().w_full().min_w(px(190.)).justify_between().gap_4().child(look.name).child(sample)
+    h_flex().w_full().min_w(dp(190.)).justify_between().gap_4().child(look.name).child(sample)
 }
 
 fn choose(look: Option<&'static Look>, window: &mut Window, cx: &mut gpui_kit::App) {

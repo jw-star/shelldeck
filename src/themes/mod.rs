@@ -16,8 +16,9 @@ use gpui_kit::{
 pub use looks::LOOKS;
 
 use crate::{
+    preferences,
     settings::{Settings, SettingsStore},
-    term::{palette::Palette, view::FONT_FAMILY},
+    term::palette::Palette,
 };
 
 /// Colors of everything but the terminal.
@@ -102,15 +103,30 @@ pub fn system_changed(window: &Window, cx: &mut App) {
     }
 }
 
+/// Call when the preferences have changed.
+pub fn refresh(cx: &mut App) {
+    let appearance = cx.window_appearance();
+    apply(appearance, cx);
+    cx.refresh_windows();
+}
+
 fn apply(system: WindowAppearance, cx: &mut App) {
     let look = chosen(cx);
     let (day, night) = match look {
         Some(look) => (look, look),
         None => (&looks::DAY, &looks::NIGHT),
     };
+    let sized = |mut config: ThemeConfig| {
+        let preferences = preferences::current(cx);
+        config.font_size = Some(preferences.interface_size.base());
+        config.mono_font_family = Some(preferences::font(cx).clone());
+        config.mono_font_size = Some(preferences.font_size.into());
+        Rc::new(config)
+    };
+    let (light, dark) = (sized(config(day, ThemeMode::Light)), sized(config(night, ThemeMode::Dark)));
     let theme = Theme::global_mut(cx);
-    theme.light_theme = Rc::new(config(day, ThemeMode::Light));
-    theme.dark_theme = Rc::new(config(night, ThemeMode::Dark));
+    theme.light_theme = light;
+    theme.dark_theme = dark;
     let mode = match look {
         Some(look) if look.is_dark => ThemeMode::Dark,
         Some(_) => ThemeMode::Light,
@@ -133,7 +149,6 @@ fn config(look: &Look, mode: ThemeMode) -> ThemeConfig {
     config.mode = mode;
     config.radius = Some(5);
     config.radius_lg = Some(9);
-    config.mono_font_family = Some(FONT_FAMILY.into());
     let colors = &mut config.colors;
     colors.background = color(tones.page);
     colors.foreground = color(tones.text);

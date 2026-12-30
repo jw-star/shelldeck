@@ -14,13 +14,13 @@ use gpui_kit::{
         tooltip::Tooltip,
         v_flex,
     },
-    div, prelude::*, px, uniform_list,
+    div, prelude::*, uniform_list,
 };
 
 use super::{DetailView, Row, TOOLTIP_WIDTH};
 use crate::{
     ssh::{self, Session, environment::Variable, processes::ProcessId},
-    ui::{caption, vitals::COPIED_MARK},
+    ui::{caption, dp, scale, scaled, vitals::COPIED_MARK},
 };
 
 const WIDTH: f32 = 720.;
@@ -156,7 +156,7 @@ impl EnvironmentView {
             .child(one_line(&variable.value))
             .when(!full.is_empty(), |value| {
                 value.tooltip(move |window, cx| {
-                    Tooltip::new(full.clone()).max_w(TOOLTIP_WIDTH).build(window, cx)
+                    Tooltip::new(full.clone()).max_w(dp(TOOLTIP_WIDTH)).build(window, cx)
                 })
             });
         Some(
@@ -164,15 +164,15 @@ impl EnvironmentView {
                 .id(("variable", index))
                 .group("variable")
                 .w_full()
-                .h(px(ROW_HEIGHT))
+                .h(scaled(ROW_HEIGHT, cx))
                 .pl_2()
                 // Clear of the scroll bar.
                 .pr_5()
                 .gap_3()
-                .text_size(px(12.))
+                .text_size(dp(12.))
                 .font_family(cx.theme().mono_font_family.clone())
                 .hover(|style| style.bg(cx.theme().list_hover))
-                .child(div().flex_none().w(px(NAME_WIDTH)).truncate().child(name))
+                .child(div().flex_none().w(dp(NAME_WIDTH)).truncate().child(name))
                 .child(value)
                 .child(
                     div()
@@ -234,7 +234,7 @@ impl EnvironmentView {
 
 impl Render for EnvironmentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let room = f32::from(window.viewport_size().height) - OUTSIDE_LIST;
+        let room = f32::from(window.viewport_size().height) / scale(cx) - OUTSIDE_LIST;
         let count = self.variables().len();
         v_flex()
             .gap_2()
@@ -243,7 +243,7 @@ impl Render for EnvironmentView {
                 div()
                     .relative()
                     // The same height for any filter, so nothing jumps while typing.
-                    .h(px(room.clamp(ROW_HEIGHT * 3., MAX_LIST_HEIGHT)))
+                    .h(dp(room.clamp(ROW_HEIGHT * 3., MAX_LIST_HEIGHT)))
                     .child(
                         uniform_list(
                             "environment",
@@ -284,8 +284,8 @@ impl<R: Row> DetailView<R> {
         let session = self.session.clone();
         let view = cx.new(|cx| EnvironmentView::new(session, process, window, cx));
         let filter = view.read(cx).filter.focus_handle(cx);
-        window.open_dialog(cx, move |dialog, _, _| {
-            dialog.title(title.clone()).w(px(WIDTH)).child(view.clone())
+        window.open_dialog(cx, move |dialog, _, cx| {
+            dialog.title(title.clone()).w(scaled(WIDTH, cx)).child(view.clone())
         });
         window.focus(&filter, cx);
         cx.notify();

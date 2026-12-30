@@ -24,7 +24,7 @@ use super::{
     editor::SecretChange,
     files::{FilesEvent, FilesView},
     layout::Layout,
-    caption, notify_error,
+    caption, dp, notify_error,
     preview::PreviewView,
     search_bar::SearchBar,
     vitals::{VitalsEvent, VitalsView},
@@ -47,6 +47,9 @@ use crate::{
 
 mod center;
 mod silence;
+mod status;
+
+pub use status::Status;
 
 const VITALS_WIDTH: Pixels = px(236.);
 
@@ -55,22 +58,14 @@ pub enum SessionEvent {
     Connected,
 }
 
-/// What the tab's dot shows.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Status {
-    Connecting,
-    Connected,
-    Failed,
-    Ended,
-}
-
 enum Phase {
     Connecting,
     ConfirmHostKey(HostKeyPrompt),
     AskSecret { prompt: SecretPrompt, input: Entity<InputState>, _enter: Subscription },
     Connected(Session),
     Failed(ConnectError),
-    Ended,
+    /// With what is to be said about it.
+    Ended(SharedString),
 }
 
 /// The table or file that takes the terminal's place while it is open.
@@ -186,17 +181,6 @@ impl SessionView {
         match &self.profile {
             Some(profile) => profile.title().to_owned().into(),
             None => self.address().into(),
-        }
-    }
-
-    pub fn status(&self) -> Status {
-        match &self.phase {
-            Phase::Connecting | Phase::ConfirmHostKey(_) | Phase::AskSecret { .. } => {
-                Status::Connecting
-            }
-            Phase::Connected(_) => Status::Connected,
-            Phase::Failed(_) => Status::Failed,
-            Phase::Ended => Status::Ended,
         }
     }
 
@@ -479,6 +463,9 @@ impl SessionView {
         match event {
             // Tabs keep the name the user chose.
             TerminalEvent::TitleChanged(_) => {}
+            TerminalEvent::SizeNotSaved(error) => {
+                notify_error(format!("字号已调整，但没能保存：{error}"), window, cx);
+            }
             TerminalEvent::CommandRun(command) => {
                 self.bar.update(cx, |bar, cx| bar.remember(command.clone(), cx));
             }
@@ -512,12 +499,12 @@ impl SessionView {
         self.vitals.update(cx, |vitals, cx| vitals.detach(cx));
         self.files.update(cx, |files, cx| files.detach(cx));
         self.bar.update(cx, |bar, cx| bar.detach(cx));
-        self.set_phase(Phase::Ended, cx);
+        self.set_phase(Phase::Ended(notice.to_owned().into()), cx);
     }
 
     fn render_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let card = v_flex()
-            .w(px(460.))
+            .w(dp(460.))
             .gap_3()
             .p_5()
             .rounded(cx.theme().radius_lg)
@@ -527,7 +514,7 @@ impl SessionView {
             .text_color(cx.theme().popover_foreground)
             .shadow_lg();
         let heading = |text: String| div().text_lg().font_weight(gpui_kit::FontWeight::SEMIBOLD).child(text);
-        let mono = |text: String| div().font_family(cx.theme().mono_font_family.clone()).text_size(px(12.)).child(text);
+        let mono = |text: String| div().font_family(cx.theme().mono_font_family.clone()).text_size(dp(12.)).child(text);
         let cancel = |cx: &mut Context<Self>| {
             Button::new("cancel")
                 .label("取消")
@@ -602,28 +589,27 @@ impl SessionView {
             Phase::Failed(error) => card
                 .child(heading("连接失败".into()))
                 .child(error.to_string())
-                .child(self.reconnect_button(cx)),
-            Phase::Ended => return Some(
-                div().absolute().right_4().bottom_12().child(self.reconnect_button(cx)).into_any_element(),
-            ),
+                .child(h_flex().justify_end().child(self.reconnect_button(cx))),
+            // Not over the terminal, whose last lines may say why.
+            Phase::Ended(_) => return None,
         };
         // Without this, clicks would also reach the terminal and take the focus.
         Some(div().occlude().absolute().inset_0().flex().items_center().justify_center().child(card).into_any_element())
     }
 
     fn reconnect_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex().justify_end().child(
-            Button::new("reconnect")
-                .primary()
-                .label("重新连接")
-                .on_click(cx.listener(|this, _, window, cx| this.connect(window, cx))),
-        )
+        Button::new("reconnect")
+            .primary()
+            .small()
+            .label("重新连接")
+            .on_click(cx.listener(|this, _, window, cx| this.connect(window, cx)))
     }
 }
 
 impl Render for SessionView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let overlay = self.render_overlay(cx);
+        let ended = self.render_ended(cx);
         // Over an open file as well, for reconnecting.
         let (overlay, details_overlay) =
             if self.details.is_some() { (None, overlay) } else { (overlay, None) };
@@ -655,9 +641,14 @@ impl Render for SessionView {
             // A text field takes the search shortcut for itself.
             .on_action(cx.listener(|this, _: &Search, window, cx| this.open_search(window, cx)))
             .map(|center| match details {
-                Some(details) => center.relative().child(details).children(details_overlay),
+                Some(details) => center
+                    .relative()
+                    .child(div().flex_1().min_h_0().child(details))
+                    .children(ended)
+                    .children(details_overlay),
                 None => center
                     .child(screen)
+                    .children(ended)
                     .when(show_bar, |center| center.child(self.bar.clone())),
             });
         let layout = self.layout.read(cx);

@@ -19,7 +19,7 @@ use gpui_kit::{
 };
 use tokio::sync::watch;
 
-use super::format;
+use super::{dp, format, scaled};
 use crate::{
     assets,
     preview::check_text,
@@ -241,7 +241,7 @@ impl Transfers {
             .px_3()
             .py_1p5()
             .gap_1()
-            .text_size(px(12.))
+            .text_size(dp(12.))
             .border_b_1()
             .border_color(theme.border)
             .child(
@@ -270,23 +270,23 @@ impl Transfers {
             )
             .when(running, |row| {
                 row.child(
-                    div().w_full().h(px(4.)).rounded_full().bg(theme.border).child(
+                    div().w_full().h(dp(4.)).rounded_full().bg(theme.border).child(
                         div().h_full().rounded_full().w(relative(fraction)).bg(theme.info),
                     ),
                 )
             })
-            .child(div().text_size(px(11.)).text_color(color).child(status))
+            .child(div().text_size(dp(12.)).text_color(color).child(status))
     }
 
     fn render_popup(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let rows: Vec<_> = self.items.iter().map(|item| self.render_transfer(item, cx)).collect();
         let has_finished = self.items.len() > self.running().count();
-        let max_height = (window.viewport_size().height - px(140.)).min(px(MAX_LIST_HEIGHT));
+        let max_height = (window.viewport_size().height - px(140.)).min(scaled(MAX_LIST_HEIGHT, cx));
         v_flex()
-            .w(px(POPUP_WIDTH))
+            .w(dp(POPUP_WIDTH))
             .child(
                 h_flex()
-                    .h(px(34.))
+                    .h(dp(34.))
                     .px_3()
                     .justify_between()
                     .border_b_1()

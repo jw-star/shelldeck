@@ -65,7 +65,7 @@ impl SessionView {
             // Its size and time are in the list.
             PreviewEvent::Saved => this.files.update(cx, |files, cx| files.reload(window, cx)),
             PreviewEvent::Download(entry) => {
-                this.files.update(cx, |files, cx| files.download_here(entry.clone(), cx));
+                this.files.update(cx, |files, cx| files.download_here(vec![entry.clone()], window, cx));
             }
         });
         let focus_handle = view.focus_handle(cx);

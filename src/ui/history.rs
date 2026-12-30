@@ -17,6 +17,7 @@ use gpui_kit::{
     div, prelude::*, px, uniform_list,
 };
 
+use super::{dp, scaled};
 use crate::{
     shortcuts::RUN_KEY,
     ssh::{self, Session},
@@ -215,7 +216,7 @@ impl HistoryView {
                 .id(("command", index))
                 .group("command")
                 .w_full()
-                .h(px(ROW_HEIGHT))
+                .h(scaled(ROW_HEIGHT, cx))
                 .pl_3()
                 // Clear of the scroll bar.
                 .pr_6()
@@ -231,7 +232,7 @@ impl HistoryView {
                         .min_w_0()
                         .truncate()
                         .cursor_pointer()
-                        .text_size(px(12.))
+                        .text_size(dp(12.))
                         .font_family(cx.theme().mono_font_family.clone())
                         .child(line)
                         .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
@@ -294,15 +295,17 @@ impl Render for HistoryView {
             State::Failed(_, error) => Some(format!("无法读取服务器上的历史：{error}")),
             _ => None,
         };
-        let room = (f32::from(window.viewport_size().height) - OUTSIDE_LIST).min(MAX_LIST_HEIGHT);
-        let list_height = (self.shown.len() as f32 * ROW_HEIGHT).max(MIN_LIST_HEIGHT).min(room);
+        let room = window.viewport_size().height - scaled(OUTSIDE_LIST, cx);
+        let list_height = (scaled(ROW_HEIGHT, cx) * self.shown.len())
+            .max(scaled(MIN_LIST_HEIGHT, cx))
+            .min(room.min(scaled(MAX_LIST_HEIGHT, cx)));
         v_flex()
-            .w(px(WIDTH))
+            .w(dp(WIDTH))
             .max_w(window.viewport_size().width - px(16.))
             .child(
                 div()
                     .relative()
-                    .h(px(list_height))
+                    .h(list_height)
                     .child(
                         uniform_list(
                             "commands",
@@ -328,7 +331,7 @@ impl Render for HistoryView {
                     })),
             )
             .children(error.map(|error| {
-                div().px_3().py_1().text_size(px(12.)).text_color(cx.theme().danger).child(error)
+                div().px_3().py_1().text_size(dp(12.)).text_color(cx.theme().danger).child(error)
             }))
             .child(
                 h_flex()

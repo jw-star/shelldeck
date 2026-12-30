@@ -10,10 +10,11 @@ use gpui_kit::{
         input::{Escape, Input, InputEvent, InputState, MoveUp},
         popover::Popover,
     },
-    div, prelude::*, px,
+    div, prelude::*,
 };
 
 use super::{
+    dp,
     history::{HistoryEvent, HistoryView},
     layout::Layout,
 };
@@ -141,7 +142,7 @@ impl Render for CommandBar {
         div().flex_none().w_full().px_2().pb_2().bg(cx.theme().background).child(
             h_flex()
                 .w_full()
-                .h(px(36.))
+                .h(dp(36.))
                 .pl_1()
                 .pr_2()
                 .gap_1()
@@ -183,7 +184,7 @@ impl Render for CommandBar {
                     Button::new("hide-bar")
                         .ghost()
                         .small()
-                        .icon(IconName::ArrowDown)
+                        .icon(IconName::ChevronDown)
                         .tooltip(shortcuts::BAR.tip("隐藏底栏"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             cx.emit(CommandBarEvent::FocusTerminal);

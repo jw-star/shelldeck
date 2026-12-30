@@ -8,6 +8,9 @@ use super::{
 /// Around the rows of the tree.
 pub(super) const TREE_PADDING: Pixels = px(4.);
 
+/// Leaves room for a few letters several levels deep.
+const TREE_MIN_WIDTH: Pixels = px(160.);
+
 impl FilesView {
     fn row_menu(
         view: &Entity<Self>,
@@ -23,6 +26,7 @@ impl FilesView {
                 Some(entry) if !this.selected.contains(&entry.path) => {
                     this.selected = HashSet::from([entry.path]);
                     this.anchor = index;
+                    this.cursor = index;
                     cx.notify();
                 }
                 Some(_) => {}
@@ -65,8 +69,8 @@ impl FilesView {
                     view.update(cx, |_, cx| cx.emit(FilesEvent::OpenInTerminal(command)));
                 }))
             })
-            .item(item("下载", |this, entries, _, cx| {
-                this.download(entries, downloads_dir(), cx);
+            .item(item("下载", |this, entries, window, cx| {
+                this.download_here(entries, window, cx);
             }))
             .item(item("下载到…", Self::download_to))
             .separator()
@@ -100,12 +104,13 @@ impl FilesView {
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let offline = !matches!(self.state, State::Ready(_));
         let selection_empty = self.selected.is_empty();
+        let view = cx.entity();
         let button = |id: &'static str, icon: IconName, tip: &'static str| {
             Button::new(id).ghost().small().icon(icon).tooltip(tip).disabled(offline)
         };
         h_flex()
             .flex_none()
-            .h(px(36.))
+            .h(dp(36.))
             .px_2()
             .gap_1()
             .border_b_1()
@@ -124,8 +129,10 @@ impl FilesView {
             .child(self.render_follow_switch(offline, cx))
             .child(self.visited.clone())
             .child(
-                button("new-folder", IconName::Plus, "新建文件夹")
-                    .on_click(cx.listener(|this, _, window, cx| this.ask_new(New::Folder, this.folder.clone(), window, cx))),
+                button("new-entry", IconName::Plus, "新建").dropdown_menu(move |menu, _, cx| {
+                    let folder = view.read(cx).folder.clone();
+                    Self::new_items(&view, &folder, menu)
+                }),
             )
             .child(self.transfers.clone())
             .child(
@@ -140,9 +147,9 @@ impl FilesView {
                     .small()
                     .label("下载")
                     .disabled(offline || selection_empty)
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(cx.listener(|this, _, window, cx| {
                         let entries = this.selection();
-                        this.download(entries, downloads_dir(), cx);
+                        this.download_here(entries, window, cx);
                     })),
             )
     }
@@ -185,12 +192,12 @@ impl FilesView {
         let chevron = if row.expanded { IconName::ChevronDown } else { IconName::ChevronRight };
         h_flex()
             .id(("branch", index))
-            .h(px(ROW_HEIGHT))
+            .h(scaled(ROW_HEIGHT, cx))
             .w_full()
-            .pl(px(6. + row.depth as f32 * 14.))
+            .pl(dp(6. + row.depth as f32 * 14.))
             .pr_2()
             .gap_1()
-            .text_size(px(12.5))
+            .text_size(dp(ROW_TEXT))
             .cursor_pointer()
             .when(current, |row| row.bg(cx.theme().selection))
             .when(!current, |row| row.hover(|style| style.bg(cx.theme().list_hover)))
@@ -198,7 +205,7 @@ impl FilesView {
                 h_flex()
                     .id(("toggle-branch", index))
                     .justify_center()
-                    .size(px(16.))
+                    .size(dp(16.))
                     .flex_none()
                     .text_color(cx.theme().muted_foreground)
                     .map(|toggle| {
@@ -220,7 +227,7 @@ impl FilesView {
                     .xsmall()
                     .text_color(cx.theme().warning),
             )
-            .child(div().min_w_0().truncate().child(name))
+            .child(cut_name("name", name, ROW_TEXT))
             .on_click(cx.listener(move |this, _, window, cx| this.go_to(open.clone(), window, cx)))
             .into_any_element()
     }
@@ -238,6 +245,10 @@ impl FilesView {
             .bg(cx.theme().background)
             .on_action(cx.listener(|this, _: &GoUp, window, cx| this.go_up(window, cx)))
             .on_action(cx.listener(|this, _: &Reload, window, cx| this.reload(window, cx)))
+            .on_action(cx.listener(|this, _: &SelectUp, _, cx| this.move_selection(false, false, cx)))
+            .on_action(cx.listener(|this, _: &SelectDown, _, cx| this.move_selection(true, false, cx)))
+            .on_action(cx.listener(|this, _: &ExtendUp, _, cx| this.move_selection(false, true, cx)))
+            .on_action(cx.listener(|this, _: &ExtendDown, _, cx| this.move_selection(true, true, cx)))
             .on_action(cx.listener(|this, _: &SelectAllFiles, _, cx| {
                 this.selected = this.entries.iter().map(|entry| entry.path.clone()).collect();
                 cx.notify();
@@ -298,11 +309,12 @@ impl FilesView {
                     })
                     .context_menu(move |menu, window, cx| {
                         let this = view.read(cx);
-                        let index = row_under_mouse(&this.list_scroll, px(0.), window)
+                        let index = row_under_mouse(&this.list_scroll, px(0.), window, cx)
                             .filter(|index| *index < this.entries.len());
                         Self::row_menu(&view, index, menu, window, cx)
                     }),
             )
+            .child(self.render_count(cx))
     }
 
     fn render_entry(&self, index: usize, cx: &Context<Self>) -> Option<AnyElement> {
@@ -321,21 +333,21 @@ impl FilesView {
         Some(
             columns()
                 .id(("entry", index))
-                .h(px(ROW_HEIGHT))
-                .text_size(px(12.5))
+                .h(scaled(ROW_HEIGHT, cx))
+                .text_size(dp(ROW_TEXT))
                 .when(selected, |row| row.bg(cx.theme().selection))
                 .when(!selected, |row| row.hover(|style| style.bg(cx.theme().list_hover)))
                 .child(
                     h_flex()
                         .flex_1()
-                        .min_w(NAME_MIN_WIDTH)
+                        .min_w(dp(NAME_MIN_WIDTH))
                         .gap_2()
                         .child(if self.is_slow(&entry.path) {
                             spinner(cx).into_any_element()
                         } else {
                             icon.xsmall().into_any_element()
                         })
-                        .child(div().min_w_0().truncate().child(entry.name.to_string_lossy().into_owned())),
+                        .child(cut_name("name", entry.name.to_string_lossy().into_owned(), ROW_TEXT)),
                 )
                 .child(cell(widths.size).text_right().text_color(muted).child(size))
                 .child(
@@ -345,7 +357,7 @@ impl FilesView {
                 )
                 .child(
                     cell(widths.permissions)
-                        .text_size(px(11.))
+                        .text_size(dp(12.))
                         .font_family(cx.theme().mono_font_family.clone())
                         .text_color(muted)
                         .child(entry.permissions.map(format::permissions).unwrap_or_default()),
@@ -367,10 +379,10 @@ fn paths(entries: Vec<Entry>) -> Vec<RemotePath> {
 }
 
 /// There may be no such row, if the list ends above the mouse.
-pub(super) fn row_under_mouse(scroll: &UniformListScrollHandle, padding: Pixels, window: &Window) -> Option<usize> {
+pub(super) fn row_under_mouse(scroll: &UniformListScrollHandle, padding: Pixels, window: &Window, cx: &App) -> Option<usize> {
     let state = scroll.0.borrow();
     let top = state.base_handle.bounds().top() + state.base_handle.offset().y + padding;
-    let row = ((window.mouse_position().y - top) / px(ROW_HEIGHT)).floor();
+    let row = ((window.mouse_position().y - top) / scaled(ROW_HEIGHT, cx)).floor();
     (row >= 0.).then_some(row as usize)
 }
 
@@ -387,6 +399,7 @@ impl Render for FilesView {
         let notice = match &self.state {
             State::Ready(_) => None,
             State::Offline => Some(div().child("连接后在这里管理远程文件")),
+            State::Lost => Some(div().child("连接已断开，重新连接后会回到原来的文件夹")),
             State::Opening => Some(loading_note("正在打开 SFTP…", cx)),
             State::Failed(error) => Some(div().child(format!("无法打开 SFTP：{error}"))),
         };
@@ -403,9 +416,11 @@ impl Render for FilesView {
                 .into_any_element(),
             None => h_resizable("files-split")
                 .child(
+                    // In a narrow window the list gives way, whose name column is wider.
                     resizable_panel()
                         .size(px(210.))
-                        .size_range(px(120.)..px(420.))
+                        .size_range(TREE_MIN_WIDTH..px(420.))
+                        .fixed()
                         .child(self.render_tree(cx)),
                 )
                 .child(resizable_panel().child(self.render_list(cx)))

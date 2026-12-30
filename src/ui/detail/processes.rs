@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 
-use gpui_kit::{Div, Pixels, div, prelude::*, px};
+use gpui_kit::{Div, div, prelude::*};
 use tokio::sync::mpsc;
 
 use super::{CellText, ColumnKind, Details, Row, Sort, Wording, fixed};
@@ -71,7 +71,7 @@ impl Row for ProcessDetails {
         Column::Path,
     ];
     const FIRST_SORT: Sort<Column> = Sort { by: Column::Cpu, descending: true };
-    const MIN_WIDTH: Pixels = px(860.);
+    const MIN_WIDTH: f32 = 860.;
     const WORDING: Wording = Wording {
         title: "进程",
         reading: "正在读取进程…",

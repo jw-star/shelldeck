@@ -43,6 +43,7 @@ impl Shortcut {
 }
 
 pub const QUIT: Shortcut = shortcut("cmd-q", "⌘Q", "alt-f4", "Alt+F4");
+pub const SETTINGS: Shortcut = shortcut("cmd-,", "⌘,", "ctrl-,", "Ctrl+,");
 pub const NEW_CONNECTION: Shortcut = shortcut("cmd-n", "⌘N", "ctrl-shift-n", "Ctrl+Shift+N");
 pub const CONNECTIONS: Shortcut = shortcut("cmd-t", "⌘T", "ctrl-shift-t", "Ctrl+Shift+T");
 pub const CLOSE_TAB: Shortcut = shortcut("cmd-w", "⌘W", "ctrl-shift-w", "Ctrl+Shift+W");
@@ -90,8 +91,8 @@ mod tests {
     use std::collections::HashSet;
 
     /// Everything that takes keys away from the terminal.
-    const OVER_TERMINAL: [Shortcut; 18] = [
-        QUIT, NEW_CONNECTION, CONNECTIONS, CLOSE_TAB, VITALS, FILES, HISTORY, BAR, FULL_SCREEN, FIND,
+    const OVER_TERMINAL: [Shortcut; 19] = [
+        SETTINGS, QUIT, NEW_CONNECTION, CONNECTIONS, CLOSE_TAB, VITALS, FILES, HISTORY, BAR, FULL_SCREEN, FIND,
         COPY, PASTE, SELECT_ALL, CLEAR, ZOOM_IN, ZOOM_IN_SHIFTED, ZOOM_OUT, ZOOM_RESET,
     ];
     const IN_FILES: [Shortcut; 6] =

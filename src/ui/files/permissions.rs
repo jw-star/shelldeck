@@ -39,7 +39,7 @@ impl Form {
 impl Render for Form {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = WHO.into_iter().enumerate().map(|(row, who)| {
-            h_flex().gap_4().child(div().w(px(56.)).child(who)).children(
+            h_flex().gap_4().child(div().w(dp(56.)).child(who)).children(
                 WHAT.into_iter().enumerate().map(|(column, what)| {
                     let index = row * 3 + column;
                     let bit = 0o400 >> index;
@@ -55,8 +55,8 @@ impl Render for Form {
         v_flex().gap_3().children(rows).child(
             h_flex()
                 .gap_4()
-                .child(div().w(px(56.)).child("数字"))
-                .child(div().w(px(96.)).child(Input::new(&self.digits).small())),
+                .child(div().w(dp(56.)).child("数字"))
+                .child(div().w(dp(96.)).child(Input::new(&self.digits).small())),
         )
     }
 }

@@ -8,13 +8,12 @@ use alacritty_terminal::{
     index::{Column, Line, Point, Side},
     selection::{Selection, SelectionType},
     term::{Config, Term, TermMode, viewport_to_point},
-    vte::ansi::Processor,
+    vte::ansi::{CursorShape, CursorStyle, Processor},
 };
 
 use super::palette::Palette;
 use crate::ssh::GridSize;
 
-const SCROLLBACK_LINES: usize = 10_000;
 pub const MIN_COLUMNS: u16 = 2;
 pub const MIN_ROWS: u16 = 1;
 
@@ -58,17 +57,29 @@ pub struct Model {
     parser: Processor,
     events: EventQueue,
     size: GridSize,
+    config: Config,
 }
 
 impl Model {
-    pub fn new(size: GridSize) -> Self {
+    /// Keeps `scrollback` lines above the screen.
+    pub fn new(size: GridSize, scrollback: usize) -> Self {
         let events = EventQueue::default();
-        let config = Config { scrolling_history: SCROLLBACK_LINES, ..Config::default() };
+        let config = Config { scrolling_history: scrollback, ..Config::default() };
         Self {
-            term: Term::new(config, &Size(size), events.clone()),
+            term: Term::new(config.clone(), &Size(size), events.clone()),
             parser: Processor::new(),
             events,
             size,
+            config,
+        }
+    }
+
+    /// The cursor where the remote program has not asked for another one.
+    pub fn set_default_cursor(&mut self, shape: CursorShape) {
+        let default_cursor_style = CursorStyle { shape, blinking: false };
+        if self.config.default_cursor_style != default_cursor_style {
+            self.config = Config { default_cursor_style, ..self.config.clone() };
+            self.term.set_options(self.config.clone());
         }
     }
 
@@ -246,7 +257,7 @@ pub(super) mod tests {
     }
 
     pub fn model(columns: u16, rows: u16, text: &str) -> Model {
-        let mut model = Model::new(size(columns, rows));
+        let mut model = Model::new(size(columns, rows), 100);
         model.feed(text.as_bytes(), &DARK);
         model
     }
@@ -261,7 +272,7 @@ pub(super) mod tests {
 
     #[test]
     fn a_character_split_between_packets_survives() {
-        let mut model = Model::new(size(20, 3));
+        let mut model = Model::new(size(20, 3), 100);
         let bytes = "中文".as_bytes();
         for byte in bytes {
             model.feed(&[*byte], &DARK);
@@ -271,13 +282,13 @@ pub(super) mod tests {
 
     #[test]
     fn status_reports_are_answered() {
-        let mut model = Model::new(size(20, 3));
+        let mut model = Model::new(size(20, 3), 100);
         assert_eq!(model.feed(b"ab\x1b[6n", &DARK), [Signal::Reply(b"\x1b[1;3R".to_vec())]);
     }
 
     #[test]
     fn the_clipboard_can_be_set_but_not_read() {
-        let mut model = Model::new(size(20, 3));
+        let mut model = Model::new(size(20, 3), 100);
         assert_eq!(
             model.feed(b"\x1b]52;c;aGk=\x07", &DARK),
             [Signal::CopyToClipboard("hi".into())]
@@ -309,5 +320,25 @@ pub(super) mod tests {
         let pasted = paste_bytes("a\nb\x1b[201~c", TermMode::BRACKETED_PASTE);
         assert_eq!(pasted, b"\x1b[200~a\rb[201~c\x1b[201~");
         assert_eq!(paste_bytes("a\r\nb", TermMode::NONE), b"a\rb");
+    }
+
+    #[test]
+    fn a_program_can_ask_for_its_own_cursor() {
+        let mut model = Model::new(size(20, 3), 100);
+        let shape = |model: &Model| model.term().cursor_style().shape;
+        model.set_default_cursor(CursorShape::Beam);
+        assert_eq!(shape(&model), CursorShape::Beam);
+        model.feed(b"\x1b[4 q", &DARK);
+        assert_eq!(shape(&model), CursorShape::Underline);
+        model.feed(b"\x1b[0 q", &DARK);
+        assert_eq!(shape(&model), CursorShape::Beam);
+    }
+
+    #[test]
+    fn no_more_lines_are_kept_than_asked_for() {
+        let mut model = Model::new(size(20, 3), 5);
+        model.feed("a\r\n".repeat(50).as_bytes(), &DARK);
+        model.set_default_cursor(CursorShape::Beam);
+        assert_eq!(model.term().grid().history_size(), 5);
     }
 }

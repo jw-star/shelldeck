@@ -12,7 +12,7 @@ use gpui_kit::{
     App, Bounds, ClipboardItem, Context, ElementInputHandler, Entity, EntityInputHandler,
     EventEmitter, FocusHandle, Focusable, Font, FontFallbacks, FontStyle, FontWeight, Hsla,
     KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, Rgba, ScrollEvent, ShapedLine, SharedString, StrikethroughStyle, Task, TextAlign,
+    Point, Rgba, ScrollEvent, ShapedLine, SharedString, StrikethroughStyle, Subscription, Task, TextAlign,
     TextRun, UTF16Selection, UnderlineStyle, Window, actions, canvas,
     component::{
         menu::{ContextMenuExt as _, PopupMenuItem},
@@ -29,6 +29,7 @@ use super::{
     palette::{self, Palette},
 };
 use crate::{
+    preferences::{self, Current, DEFAULT_FONT_SIZE, Preferences},
     shortcuts,
     ssh::{
         GridSize, ShellInput, ShellOutput,
@@ -40,19 +41,15 @@ mod paint;
 mod search;
 
 pub use paint::to_hsla;
-use paint::{cell_bounds, paint, palette, prepare, shape, terminal_font};
+use paint::{Face, cell_bounds, paint, palette, prepare, shape};
 
 const KEY_CONTEXT: &str = "Terminal";
-/// Comes with the system, as do the others.
-pub const FONT_FAMILY: &str = if cfg!(target_os = "macos") { "Menlo" } else { "Consolas" };
+/// These come with the system.
 const CJK_FALLBACKS: [&str; 3] = if cfg!(target_os = "macos") {
     ["PingFang SC", "Hiragino Sans GB", "Apple Color Emoji"]
 } else {
     ["Microsoft YaHei UI", "Segoe UI Symbol", "Segoe UI Emoji"]
 };
-pub const DEFAULT_FONT_SIZE: f32 = 13.;
-const FONT_SIZE_RANGE: Range<f32> = 9. ..29.;
-const LINE_HEIGHT: f32 = 1.35;
 const PADDING: Pixels = px(8.);
 /// Output is applied at most this often, however fast it arrives.
 const REFRESH_INTERVAL: Duration = Duration::from_millis(8);
@@ -88,6 +85,8 @@ pub enum TerminalEvent {
     TitleChanged(Option<String>),
     /// The user typed and ran this at a prompt.
     CommandRun(String),
+    /// The text size has changed, but will not be the same after a restart.
+    SizeNotSaved(std::io::Error),
     /// The shell is gone; the payload says how.
     Ended(ShellOutput),
 }
@@ -107,7 +106,6 @@ pub struct TerminalView {
     sync_timer: Option<Task<()>>,
     /// Text the input method is still composing.
     preedit: String,
-    font_size: f32,
     metrics: Option<Metrics>,
     bounds: Bounds<Pixels>,
     selecting: bool,
@@ -115,6 +113,7 @@ pub struct TerminalView {
     last_reported_cell: Option<(usize, usize)>,
     scroll_remainder: f32,
     search: Option<search::Search>,
+    _preferences: Subscription,
 }
 
 impl EventEmitter<TerminalEvent> for TerminalView {}
@@ -127,15 +126,22 @@ impl Focusable for TerminalView {
 
 impl TerminalView {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        let preferences = preferences::current(cx);
+        let mut model = Model::new(INITIAL_SIZE, preferences.scrollback);
+        model.set_default_cursor(cursor_shape(preferences));
+        let changes = cx.observe_global::<Current>(|this, cx| {
+            this.metrics = None;
+            this.model.set_default_cursor(cursor_shape(preferences::current(cx)));
+            cx.notify();
+        });
         Self {
-            model: Model::new(INITIAL_SIZE),
+            model,
             commands: CommandTracker::default(),
             focus_handle: cx.focus_handle(),
             input: None,
             pump: None,
             sync_timer: None,
             preedit: String::new(),
-            font_size: DEFAULT_FONT_SIZE,
             metrics: None,
             bounds: Bounds::default(),
             selecting: false,
@@ -143,6 +149,7 @@ impl TerminalView {
             last_reported_cell: None,
             scroll_remainder: 0.,
             search: None,
+            _preferences: changes,
         }
     }
 
@@ -333,6 +340,10 @@ impl TerminalView {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        self.copy_selection(cx);
+    }
+
+    fn copy_selection(&self, cx: &mut Context<Self>) {
         if let Some(text) = self.model.selected_text() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
@@ -355,10 +366,12 @@ impl TerminalView {
         self.type_bytes(vec![0x0c], cx);
     }
 
-    fn zoom(&mut self, font_size: f32, cx: &mut Context<Self>) {
-        self.font_size = font_size.clamp(FONT_SIZE_RANGE.start, FONT_SIZE_RANGE.end);
-        self.metrics = None;
-        cx.notify();
+    /// In all tabs, as from the settings.
+    fn zoom(&mut self, size: impl FnOnce(u8) -> u8, cx: &mut Context<Self>) {
+        let change = |old: Preferences| Preferences { font_size: size(old.font_size), ..old };
+        if let Err(error) = preferences::change(cx, change) {
+            cx.emit(TerminalEvent::SizeNotSaved(error));
+        }
     }
 
     /// The cell under `position`, clamped to the grid, and which half of it.
@@ -465,6 +478,8 @@ impl TerminalView {
             self.selecting = false;
             if !self.model.has_selection() {
                 self.model.clear_selection();
+            } else if preferences::current(cx).copy_on_select {
+                self.copy_selection(cx);
             }
             cx.notify();
         }
@@ -517,22 +532,21 @@ impl TerminalView {
         self.send(ShellInput::Data(arrow.repeat(count)));
     }
 
-    fn measure(&mut self, window: &mut Window) -> Metrics {
+    fn measure(&mut self, window: &mut Window, cx: &App) -> Metrics {
         *self.metrics.get_or_insert_with(|| {
             let text = window.text_system();
-            let font_id = text.resolve_font(&terminal_font(false, false));
-            let font_size = px(self.font_size);
-            let cell_width = text
-                .ch_advance(font_id, font_size)
-                .unwrap_or(font_size * 0.6);
-            Metrics { cell_width, line_height: (font_size * LINE_HEIGHT).round() }
+            let face = Face::current(cx);
+            let font_id = text.resolve_font(&face.font(false, false));
+            let cell_width = text.ch_advance(font_id, face.size).unwrap_or(face.size * 0.6);
+            let spacing = preferences::current(cx).line_spacing.factor();
+            Metrics { cell_width, line_height: (face.size * spacing).round() }
         })
     }
 
     /// Fits the grid to the element. Runs on every layout, so the remote side
     /// follows window, panel and font size changes.
-    fn fit(&mut self, bounds: Bounds<Pixels>, window: &mut Window) -> Metrics {
-        let metrics = self.measure(window);
+    fn fit(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &App) -> Metrics {
+        let metrics = self.measure(window, cx);
         self.bounds = bounds;
         let columns = (bounds.size.width / metrics.cell_width).floor() as u16;
         let rows = (bounds.size.height / metrics.line_height).floor() as u16;
@@ -552,6 +566,14 @@ impl TerminalView {
     fn cell_bounds(&self, column: usize, row: usize, cells: usize) -> Option<Bounds<Pixels>> {
         let metrics = self.metrics?;
         Some(cell_bounds(self.bounds, metrics, column, row, cells))
+    }
+}
+
+fn cursor_shape(preferences: &Preferences) -> CursorShape {
+    match preferences.cursor {
+        preferences::CursorShape::Block => CursorShape::Block,
+        preferences::CursorShape::Beam => CursorShape::Beam,
+        preferences::CursorShape::Underline => CursorShape::Underline,
     }
 }
 
@@ -577,9 +599,9 @@ impl Render for TerminalView {
             .on_action(cx.listener(|this, _: &SendBackTab, _, cx| {
                 this.type_bytes(b"\x1b[Z".to_vec(), cx);
             }))
-            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom(this.font_size + 1., cx)))
-            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(this.font_size - 1., cx)))
-            .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.zoom(DEFAULT_FONT_SIZE, cx)))
+            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom(|size| size + 1, cx)))
+            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(|size| size - 1, cx)))
+            .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.zoom(|_| DEFAULT_FONT_SIZE, cx)))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
@@ -676,7 +698,7 @@ impl EntityInputHandler for TerminalView {
         range: Range<usize>,
         _: Bounds<Pixels>,
         window: &mut Window,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let (column, row) = self.model.cursor_cell()?;
         let mut bounds = self.cell_bounds(column, row, 1)?;
@@ -690,7 +712,7 @@ impl EntityInputHandler for TerminalView {
                 strikeout: false,
             };
             let text = String::from_utf16_lossy(&before);
-            bounds.origin.x += shape(&text, style, px(self.font_size), None, window).width();
+            bounds.origin.x += shape(&text, style, &Face::current(cx), None, window).width();
         }
         Some(bounds)
     }

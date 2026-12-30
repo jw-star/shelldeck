@@ -11,7 +11,7 @@ use gpui_kit::{
     div, point, prelude::*, px, relative,
 };
 
-use super::{caption, detail::Details, format, layout::Layout};
+use super::{caption, detail::Details, dp, format, layout::Layout};
 use crate::ssh::{
     self, Session,
     client::ServerAddress,
@@ -26,7 +26,7 @@ const ALARM_PERCENT: f32 = 90.;
 const NETWORK_FLOOR: f64 = 16. * 1024.;
 const PROCESS_ROWS: usize = 14;
 /// Two of these fit side by side unless the rail is made very narrow.
-const HEADLINE_MIN_WIDTH: Pixels = px(88.);
+const HEADLINE_MIN_WIDTH: f32 = 88.;
 /// A full bar behind a process stands for at least this much, so that an idle
 /// server does not look busy.
 const CPU_BAR_FLOOR: f32 = 50.;
@@ -238,7 +238,7 @@ impl VitalsView {
         let text = if is_shown { address.clone() } else { "••••••••".to_owned() };
         h_flex()
             .gap_1()
-            .text_size(px(13.))
+            .text_size(dp(13.))
             .child(div().flex_none().text_color(theme.muted_foreground).child(label))
             .child(
                 div()
@@ -274,7 +274,7 @@ impl VitalsView {
         headline("CPU", vitals.cpu, cx)
             .child(
                 graph(vec![(self.cpu.clone(), level.color(cx).unwrap_or(cx.theme().info))], 100.)
-                    .h(px(20.)),
+                    .h(dp(20.)),
             )
             .child(caption(format!("负载 {one:.2}"), cx).truncate())
             .child(caption(format!("{} 核", vitals.cores), cx))
@@ -294,7 +294,7 @@ impl VitalsView {
                 .gap_1()
                 .child(div().text_color(color).child(arrow.to_owned()))
                 .child(div()
-                        .text_size(px(13.))
+                        .text_size(dp(13.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(format::rate(value)))
         };
@@ -312,7 +312,7 @@ impl VitalsView {
                     vec![(self.download.clone(), theme.success), (self.upload.clone(), theme.warning)],
                     peak,
                 )
-                .h(px(30.)),
+                .h(dp(30.)),
             )
             .id("network-card")
             .cursor_pointer()
@@ -333,9 +333,9 @@ impl VitalsView {
             let active = self.sort_by == sort;
             div()
                 .id(id)
-                .w(px(52.))
+                .w(dp(52.))
                 .text_right()
-                .text_size(px(11.))
+                .text_size(dp(12.))
                 .cursor_pointer()
                 .text_color(if active { cx.theme().foreground } else { cx.theme().muted_foreground })
                 .when(active, |heading| heading.font_weight(FontWeight::SEMIBOLD))
@@ -356,7 +356,7 @@ impl VitalsView {
         let full = processes.first().map_or(floor, |first| sort_by.value(first).max(floor));
         let number = |text: String, sort: SortBy| {
             div()
-                .w(px(52.))
+                .w(dp(52.))
                 .text_right()
                 .when(sort != sort_by, |number| number.text_color(cx.theme().muted_foreground))
                 .child(text)
@@ -389,12 +389,12 @@ impl VitalsView {
             .children(processes.into_iter().take(PROCESS_ROWS).map(|process| {
                 h_flex()
                     .relative()
-                    .h(px(20.))
-                    .text_size(px(12.))
+                    .h(dp(20.))
+                    .text_size(dp(12.))
                     .child(
                         div()
                             .absolute()
-                            .left(px(-4.))
+                            .left(dp(-4.))
                             .top(px(1.))
                             .bottom(px(1.))
                             .rounded(px(3.))
@@ -447,19 +447,19 @@ fn card(level: Level, cx: &App) -> Div {
 /// One of the numbers to see first.
 fn headline(label: &'static str, percent: f32, cx: &App) -> Div {
     let level = Level::of(percent);
-    card(level, cx).flex_1().min_w(HEADLINE_MIN_WIDTH).gap_0p5().child(caption(label, cx)).child(
+    card(level, cx).flex_1().min_w(dp(HEADLINE_MIN_WIDTH)).gap_0p5().child(caption(label, cx)).child(
         h_flex()
             .items_end()
             .gap_0p5()
             .text_color(level.color(cx).unwrap_or(cx.theme().foreground))
             .child(
                 div()
-                    .text_size(px(26.))
-                    .line_height(px(28.))
+                    .text_size(dp(26.))
+                    .line_height(dp(28.))
                     .font_weight(FontWeight::MEDIUM)
                     .child(format!("{percent:.0}")),
             )
-            .child(div().text_size(px(12.)).child("%")),
+            .child(div().text_size(dp(12.)).child("%")),
     )
 }
 
@@ -475,7 +475,7 @@ fn render_memory(vitals: &Vitals, cx: &App) -> impl IntoElement + use<> {
         format!("内存 {}", amount(memory))
     };
     headline("内存", memory.percent(), cx)
-        .child(h_flex().h(px(20.)).child(bar(memory.percent(), cx)))
+        .child(h_flex().h(dp(20.)).child(bar(memory.percent(), cx)))
         .child(caption(amount(memory), cx).truncate())
         .when(swap.total > 0, |card| {
             let swap_color = Level::of(swap.percent()).color(cx);
@@ -495,9 +495,9 @@ fn render_disks(disks: &[Disk], cx: &App) -> impl IntoElement + use<> {
             let color = Level::of(percent).color(cx);
             v_flex()
                 .gap_1()
-                .text_size(px(12.))
+                .text_size(dp(12.))
                 .when_some(color, |row, color| {
-                    row.mx(px(-4.)).p_1().rounded(px(4.)).bg(color.opacity(0.12))
+                    row.mx(dp(-4.)).p_1().rounded(px(4.)).bg(color.opacity(0.12))
                 })
                 .child(
                     h_flex()
@@ -522,7 +522,7 @@ fn render_disks(disks: &[Disk], cx: &App) -> impl IntoElement + use<> {
 }
 
 fn bar(percent: f32, cx: &App) -> impl IntoElement + use<> {
-    div().h(px(4.)).w_full().rounded_full().bg(cx.theme().border).child(
+    div().h(dp(4.)).w_full().rounded_full().bg(cx.theme().border).child(
         div()
             .h_full()
             .rounded_full()

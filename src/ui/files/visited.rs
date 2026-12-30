@@ -17,7 +17,7 @@ use gpui_kit::{
     div, prelude::*, px, uniform_list,
 };
 
-use crate::{assets, folders::FolderStore, ui::caption};
+use crate::{assets, folders::FolderStore, ui::{caption, dp, scaled}};
 
 const ROW_HEIGHT: f32 = 26.;
 const WIDTH: f32 = 420.;
@@ -130,7 +130,7 @@ impl Visited {
                 .id(("visited", index))
                 .group("visited")
                 .w_full()
-                .h(px(ROW_HEIGHT))
+                .h(scaled(ROW_HEIGHT, cx))
                 .pl_3()
                 // Clear of the scroll bar.
                 .pr_6()
@@ -143,7 +143,7 @@ impl Visited {
                         .min_w_0()
                         .truncate()
                         .cursor_pointer()
-                        .text_size(px(12.5))
+                        .text_size(dp(12.5))
                         .child(folder)
                         .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
                         .on_click(cx.listener(move |this, _, _, cx| this.choose(&chosen, cx))),
@@ -183,10 +183,10 @@ impl Visited {
     }
 
     fn render_popup(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let room = (f32::from(window.viewport_size().height) - OUTSIDE_LIST).min(MAX_LIST_HEIGHT);
+        let room = window.viewport_size().height - scaled(OUTSIDE_LIST, cx);
         let list = if self.folders.is_empty() {
             div()
-                .h(px(EMPTY_HEIGHT))
+                .h(dp(EMPTY_HEIGHT))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -197,7 +197,7 @@ impl Visited {
         } else {
             div()
                 .relative()
-                .h(px((self.folders.len() as f32 * ROW_HEIGHT).min(room)))
+                .h((scaled(ROW_HEIGHT, cx) * self.folders.len()).min(room.min(scaled(MAX_LIST_HEIGHT, cx))))
                 .child(
                     uniform_list(
                         "visited-folders",
@@ -213,11 +213,13 @@ impl Visited {
                 .into_any_element()
         };
         v_flex()
-            .w(px(WIDTH))
+            // Takes the keys while open, Esc among them.
+            .track_focus(&self.focus_handle)
+            .w(dp(WIDTH))
             .max_w(window.viewport_size().width - px(16.))
             .child(
                 h_flex()
-                    .h(px(34.))
+                    .h(dp(34.))
                     .pl_3()
                     .pr_2()
                     .border_b_1()
@@ -234,7 +236,7 @@ impl Visited {
             )
             .child(list)
             .children(self.error.clone().map(|error| {
-                div().px_3().py_1().text_size(px(12.)).text_color(cx.theme().danger).child(error)
+                div().px_3().py_1().text_size(dp(12.)).text_color(cx.theme().danger).child(error)
             }))
             .into_any_element()
     }

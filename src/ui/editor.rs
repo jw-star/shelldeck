@@ -13,10 +13,10 @@ use gpui_kit::{
         radio::{Radio, RadioGroup},
         v_flex,
     },
-    div, prelude::*, px,
+    div, prelude::*,
 };
 
-use super::caption;
+use super::{caption, dp, scaled};
 use crate::{
     files::home_dir,
     shortcuts::SECRET_STORE,
@@ -236,7 +236,7 @@ impl Render for Editor {
                     .gap_3()
                     .items_start()
                     .child(labeled("主机", Input::new(&self.host), cx).flex_1())
-                    .child(labeled("端口", Input::new(&self.port), cx).w(px(84.))),
+                    .child(labeled("端口", Input::new(&self.port), cx).w(dp(84.))),
             )
             .child(labeled("用户名", Input::new(&self.user), cx))
             .child(
@@ -318,7 +318,7 @@ pub fn open(
         let on_enter = save.clone();
         dialog
             .title(title)
-            .w(px(460.))
+            .w(scaled(460., cx))
             .child(editor.clone())
             .button_props(DialogButtonProps::default().ok_text("保存").cancel_text("取消"))
             .on_ok(move |_, window, cx| on_enter(window, cx))

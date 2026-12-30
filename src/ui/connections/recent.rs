@@ -9,14 +9,14 @@ use gpui_kit::{
         tooltip::Tooltip,
         v_flex,
     },
-    div, prelude::*, px,
+    div, prelude::*,
 };
 
 use super::{ConnectionsEvent, ConnectionsView, address};
 use crate::{
     recent::{RecentStore, Visit, now},
     store::{Book, Profile},
-    ui::{caption, format, notify_error},
+    ui::{caption, dp, format, notify_error},
 };
 
 /// One row of cards in a window of the usual size.
@@ -82,7 +82,7 @@ impl ConnectionsView {
         let cards: Vec<_> =
             cards.into_iter().map(|(profile, at)| Self::render_card(profile, at, now, cx)).collect();
         let heading = h_flex()
-            .h(px(28.))
+            .h(dp(28.))
             .justify_between()
             .text_color(cx.theme().muted_foreground)
             .child(div().text_sm().font_weight(FontWeight::MEDIUM).child("最近连接"))
@@ -108,7 +108,7 @@ impl ConnectionsView {
         let (full, clicked) = (address.clone(), profile.clone());
         v_flex()
             .id(SharedString::from(format!("recent-{}", profile.id)))
-            .w(px(CARD_WIDTH))
+            .w(dp(CARD_WIDTH))
             .px_3()
             .py_2()
             .gap_0p5()
@@ -123,7 +123,7 @@ impl ConnectionsView {
             .child(
                 div()
                     .truncate()
-                    .text_size(px(11.))
+                    .text_size(dp(12.))
                     .font_family(cx.theme().mono_font_family.clone())
                     .text_color(cx.theme().muted_foreground)
                     .child(address),

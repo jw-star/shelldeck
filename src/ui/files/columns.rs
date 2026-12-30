@@ -7,7 +7,7 @@ use super::{
     sort::Column,
     *,
 };
-use crate::settings::FileColumns;
+use crate::{settings::FileColumns, ui::scale};
 
 const MIN_WIDTH: i32 = 40;
 /// Between two columns, and on both sides of a row.
@@ -72,21 +72,21 @@ fn dragged(start: FileColumns, border: Border, delta: i32, room: i32) -> FileCol
 
 impl FilesView {
     /// How much narrower the name can get.
-    fn name_room(&self, columns: FileColumns) -> i32 {
+    fn name_room(&self, columns: FileColumns, cx: &App) -> i32 {
         let list = self.list_scroll.0.borrow().base_handle.bounds().size.width;
         let widths = [columns.size, columns.modified, columns.permissions, columns.owner];
         // One between all columns, and one on both sides.
         let gaps = (widths.len() + 2) as f32 * GAP;
-        let taken = widths.map(f32::from).iter().sum::<f32>() + gaps;
-        (f32::from(list - NAME_MIN_WIDTH) - taken) as i32
+        let taken = widths.map(f32::from).iter().sum::<f32>() + NAME_MIN_WIDTH;
+        ((f32::from(list) - gaps) / scale(cx) - taken) as i32
     }
 
     fn drag_border(&mut self, x: Pixels, cx: &mut Context<Self>) {
         let Some(start) = &self.dragging else {
             return;
         };
-        let delta = f32::from(x - start.x).round() as i32;
-        let columns = dragged(start.columns, start.border, delta, self.name_room(start.columns));
+        let delta = (f32::from(x - start.x) / scale(cx)).round() as i32;
+        let columns = dragged(start.columns, start.border, delta, self.name_room(start.columns, cx));
         self.layout.update(cx, |layout, cx| layout.set_file_columns(columns, cx));
     }
 
@@ -109,7 +109,7 @@ impl FilesView {
             // Not a cell, which cuts off what is outside: the line is in the gap.
             div()
                 .flex_none()
-                .w(px(width.into()))
+                .w(dp(width.into()))
                 .relative()
                 .h_full()
                 .child(self.render_border(border, cx))
@@ -117,12 +117,12 @@ impl FilesView {
         };
         columns()
             .flex_none()
-            .h(px(24.))
-            .text_size(px(11.))
+            .h(dp(24.))
+            .text_size(dp(12.))
             .text_color(cx.theme().muted_foreground)
             .border_b_1()
             .border_color(cx.theme().border)
-            .child(div().flex_1().h_full().min_w(NAME_MIN_WIDTH).child(self.render_title("名称", Column::Name, cx)))
+            .child(div().flex_1().h_full().min_w(dp(NAME_MIN_WIDTH)).child(self.render_title("名称", Column::Name, cx)))
             .child(heading("大小", size, Border::Size, Column::Size))
             .child(heading("修改时间", modified, Border::Modified, Column::Modified))
             .child(heading("权限", permissions, Border::Permissions, Column::Permissions))
@@ -139,7 +139,7 @@ impl FilesView {
         let order = self.order.filter(|order| order.column == column);
         let arrow = order.map(|order| {
             let icon = if order.is_descending { IconName::ChevronDown } else { IconName::ChevronUp };
-            Icon::new(icon).size(px(11.)).flex_none()
+            Icon::new(icon).size(dp(12.)).flex_none()
         });
         h_flex()
             .id(("column-title", column as usize))
@@ -175,7 +175,7 @@ impl FilesView {
             .child(
                 div()
                     .w(px(1.))
-                    .h(px(12.))
+                    .h(dp(12.))
                     .bg(if is_dragged { cx.theme().ring } else { cx.theme().border })
                     .group_hover("column-border", |line| line.bg(cx.theme().ring).h_full()),
             )
@@ -221,7 +221,7 @@ impl FilesView {
 
 /// A cell of a fixed width.
 pub(super) fn cell(width: u16) -> gpui_kit::Div {
-    div().flex_none().w(px(width.into())).truncate()
+    div().flex_none().w(dp(width.into())).truncate()
 }
 
 pub(super) fn columns() -> gpui_kit::Div {

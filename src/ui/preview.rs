@@ -11,10 +11,10 @@ use gpui_kit::{
         input::{Editor, EditorState, Escape, InputEvent, TabSize},
         v_flex,
     },
-    div, prelude::*, px,
+    div, prelude::*,
 };
 
-use super::{Answer, caption, confirm, confirm_discard, files::FilesView, format, notify_error, workspace::FindInTerminal};
+use super::{Answer, caption, confirm, confirm_discard, dp, files::FilesView, format, notify_error, workspace::FindInTerminal};
 use crate::{
     assets,
     preview::{self, EDIT_LIMIT, Extent, Format, Part, Preview, TEXT_LIMIT, Text, indentation, language},
@@ -319,7 +319,7 @@ impl PreviewView {
         };
         h_flex()
             .flex_none()
-            .h(px(36.))
+            .h(dp(36.))
             .px_3()
             .gap_1()
             .border_b_1()
@@ -396,7 +396,7 @@ impl PreviewView {
                     .on_click(cx.listener(|this, _, window, cx| this.ask_reload(window, cx))),
             )
             .child(
-                button("download-preview", IconName::ArrowDown.into(), "下载")
+                button("download-preview", Icon::empty().path(assets::DOWNLOAD), "下载")
                     .on_click(cx.listener(|this, _, _, cx| cx.emit(PreviewEvent::Download(this.entry.clone())))),
             )
             .child(

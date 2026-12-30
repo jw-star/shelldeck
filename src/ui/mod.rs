@@ -2,6 +2,7 @@
 
 pub mod command_bar;
 pub mod connections;
+pub mod cut_name;
 pub mod detail;
 pub mod editor;
 pub mod files;
@@ -11,12 +12,15 @@ pub mod layout;
 pub mod preview;
 pub mod search_bar;
 pub mod session;
+pub mod settings_window;
 pub mod theme_menu;
 pub mod transfers;
 pub mod vitals;
 pub mod workspace;
 
-use gpui_kit::{App, Div, SharedString, Window, component::ActiveTheme as _, div, prelude::*, px};
+use gpui_kit::{App, Div, Pixels, Rems, SharedString, Window, component::ActiveTheme as _, div, prelude::*, px, rems};
+
+use crate::preferences::InterfaceSize;
 
 pub fn init(cx: &mut App) {
     connections::init(cx);
@@ -25,9 +29,25 @@ pub fn init(cx: &mut App) {
     workspace::init(cx);
 }
 
+/// A length that follows the size of the interface. `value` is in pixels, at
+/// the standard size.
+pub fn dp(value: f32) -> Rems {
+    rems(value / InterfaceSize::Standard.base())
+}
+
+/// The same, where a length has to be calculated with. In whole pixels, so
+/// that a list is exactly as high as its rows.
+pub fn scaled(value: f32, cx: &App) -> Pixels {
+    px((value * scale(cx)).round())
+}
+
+pub fn scale(cx: &App) -> f32 {
+    f32::from(cx.theme().font_size) / InterfaceSize::Standard.base()
+}
+
 /// Small capitals-like caption above a block of data.
 pub fn caption(text: impl Into<SharedString>, cx: &App) -> Div {
-    div().text_size(px(11.)).text_color(cx.theme().muted_foreground).child(text.into())
+    div().text_size(dp(12.)).text_color(cx.theme().muted_foreground).child(text.into())
 }
 
 pub fn notify_error(message: impl Into<SharedString>, window: &mut Window, cx: &mut App) {

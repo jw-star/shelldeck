@@ -17,7 +17,7 @@ use gpui_kit::{
         h_flex,
         input::{Input, InputEvent, InputState},
         notification::Notification,
-        menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
+        menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem},
         resizable::{h_resizable, resizable_panel},
         scroll::ScrollableElement as _,
         spinner::Spinner,
@@ -28,14 +28,18 @@ use gpui_kit::{
 };
 
 use super::{
-    Answer, confirm, format,
+    Answer, confirm,
+    cut_name::cut_name,
+    dp,
+    format,
     layout::Layout,
-    notify_error,
+    notify_error, scaled,
     transfers::{Job, TransferEvent, Transfers},
 };
 use crate::{
     files::{downloads_dir, temporary_folder},
     folders::FolderStore,
+    preferences,
     preview::is_document,
     shortcuts,
     ssh::{
@@ -46,8 +50,10 @@ use crate::{
 
 mod changes;
 mod columns;
+mod count;
 mod edits;
 mod follow;
+mod keys;
 mod pane;
 mod permissions;
 mod sort;
@@ -62,13 +68,14 @@ use sort::{Order, sorted};
 use visited::{Chosen, Visited};
 
 const ROW_HEIGHT: f32 = 24.;
+const ROW_TEXT: f32 = 12.5;
 /// In a narrow window the columns on the right give way to the name.
-const NAME_MIN_WIDTH: Pixels = px(140.);
+const NAME_MIN_WIDTH: f32 = 140.;
 /// Folders that open faster than this show no animation, which would only flicker.
 const SPINNER_DELAY: Duration = Duration::from_millis(150);
 const KEY_CONTEXT: &str = "FileList";
 
-actions!(files, [OpenSelected, RenameSelected, DeleteSelected, GoUp, Reload, SelectAllFiles]);
+actions!(files, [OpenSelected, RenameSelected, DeleteSelected, GoUp, Reload, SelectAllFiles, SelectUp, SelectDown, ExtendUp, ExtendDown]);
 
 pub fn init(cx: &mut App) {
     let context = Some(KEY_CONTEXT);
@@ -79,11 +86,17 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(shortcuts::FILE_DELETE.keys(), DeleteSelected, context),
         KeyBinding::new(shortcuts::FILE_RELOAD.keys(), Reload, context),
         KeyBinding::new(shortcuts::FILE_SELECT_ALL.keys(), SelectAllFiles, context),
+        KeyBinding::new("up", SelectUp, context),
+        KeyBinding::new("down", SelectDown, context),
+        KeyBinding::new("shift-up", ExtendUp, context),
+        KeyBinding::new("shift-down", ExtendDown, context),
     ]);
 }
 
 enum State {
     Offline,
+    /// There was a connection.
+    Lost,
     Opening,
     Ready(RemoteFiles),
     Failed(String),
@@ -105,6 +118,8 @@ pub struct FilesView {
     selected: HashSet<RemotePath>,
     /// Where a shift-click range starts.
     anchor: Option<usize>,
+    /// The row the arrow keys go on from.
+    cursor: Option<usize>,
     /// Sub-folders of every folder we have listed.
     branches: HashMap<RemotePath, Vec<RemotePath>>,
     expanded: HashSet<RemotePath>,
@@ -176,6 +191,7 @@ impl FilesView {
             order: None,
             selected: HashSet::new(),
             anchor: None,
+            cursor: None,
             branches: HashMap::new(),
             expanded: HashSet::new(),
             address,
@@ -227,7 +243,7 @@ impl FilesView {
     }
 
     pub fn detach(&mut self, cx: &mut Context<Self>) {
-        self.state = State::Offline;
+        self.state = State::Lost;
         self.follow = Follow::default();
         self.visited.update(cx, |visited, cx| visited.set_offline(true, cx));
         self.loading = None;
@@ -337,10 +353,11 @@ impl FilesView {
         self.selected.retain(|path| names.contains(path));
         if self.folder != folder {
             self.anchor = None;
+            self.cursor = None;
             self.list_scroll.scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
         }
         self.folder = folder;
-        self.entries = sorted(entries, self.order);
+        self.set_entries(sorted(entries, self.order));
         // A name that is not text could not be opened again from the list.
         if let Ok(folder) = self.folder.to_str() {
             self.visited.update(cx, |visited, cx| visited.visit(folder, cx));
@@ -460,8 +477,7 @@ impl FilesView {
         if modifiers.shift
             && let Some(anchor) = self.anchor.filter(|anchor| *anchor < self.entries.len())
         {
-            let range = anchor.min(index)..=anchor.max(index);
-            self.selected = self.entries[range].iter().map(|entry| entry.path.clone()).collect();
+            self.selected = self.paths_between(anchor, index);
         } else if modifiers.secondary(cx) {
             if !self.selected.remove(&entry.path) {
                 self.selected.insert(entry.path);
@@ -471,6 +487,7 @@ impl FilesView {
             self.selected = HashSet::from([entry.path]);
             self.anchor = Some(index);
         }
+        self.cursor = Some(index);
         cx.notify();
     }
 
@@ -503,8 +520,22 @@ impl FilesView {
         });
     }
 
-    pub fn download_here(&mut self, entry: Entry, cx: &mut Context<Self>) {
-        self.download(vec![entry], downloads_dir(), cx);
+    /// Downloads to the folder from the settings, without asking.
+    pub fn download_here(&mut self, entries: Vec<Entry>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(folder) = self.download_folder(window, cx) {
+            self.download(entries, folder, cx);
+        }
+    }
+
+    /// A folder chosen in the settings may be gone, or on a disk that is.
+    fn download_folder(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<PathBuf> {
+        let folder = preferences::current(cx).downloads();
+        if folder.is_dir() {
+            return Some(folder);
+        }
+        let message = format!("找不到默认下载位置 {}，请在设置里重新选择", folder.display());
+        notify_error(message, window, cx);
+        None
     }
 
     fn start(&mut self, job: Job, cx: &mut Context<Self>) {
@@ -522,7 +553,7 @@ impl FilesView {
     fn download_to(&mut self, entries: Vec<Entry>, window: &mut Window, cx: &mut Context<Self>) {
         let dialog = rfd::AsyncFileDialog::new()
             .set_title("下载到")
-            .set_directory(downloads_dir())
+            .set_directory(Some(preferences::current(cx).downloads()).filter(|folder| folder.is_dir()).unwrap_or_else(downloads_dir))
             .pick_folder();
         cx.spawn_in(window, async move |this, cx| {
             if let Some(folder) = dialog.await {

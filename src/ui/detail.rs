@@ -11,7 +11,7 @@ use std::{cmp::Ordering, collections::HashSet, future::Future, ops::Range};
 
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, IntoElement, KeyDownEvent, Pixels, Render, SharedString, Stateful, Task,
+    FontWeight, IntoElement, KeyDownEvent, Render, SharedString, Stateful, Task,
     UniformListScrollHandle, Window,
     component::{
         ActiveTheme as _, IconName, Sizable as _, WindowExt as _,
@@ -22,11 +22,11 @@ use gpui_kit::{
         tooltip::Tooltip,
         v_flex,
     },
-    div, prelude::*, px, uniform_list,
+    div, prelude::*, uniform_list,
 };
 use tokio::sync::mpsc;
 
-use super::caption;
+use super::{caption, dp, scaled};
 use crate::ssh::{
     self, ConnectError, Session,
     probe::Update,
@@ -34,8 +34,8 @@ use crate::ssh::{
 };
 
 const ROW_HEIGHT: f32 = 26.;
-const END_WIDTH: Pixels = px(22.);
-const TOOLTIP_WIDTH: Pixels = px(560.);
+const END_WIDTH: f32 = 22.;
+const TOOLTIP_WIDTH: f32 = 560.;
 
 /// Which table is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,7 +87,7 @@ pub trait Row: Sized + Send + 'static {
     const COLUMNS: &'static [Self::Column];
     const FIRST_SORT: Sort<Self::Column>;
     /// Narrower than this, the table scrolls sideways.
-    const MIN_WIDTH: Pixels;
+    const MIN_WIDTH: f32;
     const WORDING: Wording;
 
     fn watch(
@@ -232,7 +232,7 @@ impl<R: Row> DetailView<R> {
         };
         h_flex()
             .flex_none()
-            .h(px(36.))
+            .h(dp(36.))
             .px_3()
             .gap_3()
             .border_b_1()
@@ -287,7 +287,7 @@ impl<R: Row> DetailView<R> {
             }
             cell.id(column.title())
                 .tooltip(move |window, cx| {
-                    Tooltip::new(text.clone()).max_w(TOOLTIP_WIDTH).build(window, cx)
+                    Tooltip::new(text.clone()).max_w(dp(TOOLTIP_WIDTH)).build(window, cx)
                 })
                 .into_any_element()
         });
@@ -309,8 +309,8 @@ impl<R: Row> DetailView<R> {
         Some(
             table_row()
                 .id(("row", index))
-                .h(px(ROW_HEIGHT))
-                .text_size(px(12.5))
+                .h(scaled(ROW_HEIGHT, cx))
+                .text_size(dp(12.5))
                 .when(is_ending, |row| row.opacity(0.45))
                 .hover(|style| style.bg(cx.theme().list_hover))
                 .when_some(process, |row, process| {
@@ -319,22 +319,22 @@ impl<R: Row> DetailView<R> {
                     }))
                 })
                 .children(cells)
-                .child(div().flex_none().w(END_WIDTH).children(end))
+                .child(div().flex_none().w(dp(END_WIDTH)).children(end))
                 .into_any_element(),
         )
     }
 
-    fn row_under_mouse(&self, window: &Window) -> Option<&R> {
+    fn row_under_mouse(&self, window: &Window, cx: &App) -> Option<&R> {
         let state = self.scroll.0.borrow();
         let bounds = state.base_handle.bounds();
         let y = window.mouse_position().y - bounds.top() - state.base_handle.offset().y;
-        let index = (y / px(ROW_HEIGHT)).floor();
+        let index = (y / scaled(ROW_HEIGHT, cx)).floor();
         if index < 0. { None } else { self.rows.get(index as usize) }
     }
 
     fn row_menu(view: &Entity<Self>, menu: PopupMenu, window: &Window, cx: &App) -> PopupMenu {
         let this = view.read(cx);
-        let Some(row) = this.row_under_mouse(window) else {
+        let Some(row) = this.row_under_mouse(window, cx) else {
             return menu;
         };
         let Some(process) = row.process() else {
@@ -377,17 +377,17 @@ impl<R: Row> DetailView<R> {
             v_flex()
                 .h_full()
                 .w_full()
-                .min_w(R::MIN_WIDTH)
+                .min_w(dp(R::MIN_WIDTH))
                 .child(
                     table_row()
                         .flex_none()
-                        .h(px(26.))
-                        .text_size(px(11.))
+                        .h(dp(26.))
+                        .text_size(dp(12.))
                         .text_color(cx.theme().muted_foreground)
                         .border_b_1()
                         .border_color(cx.theme().border)
                         .children(headings)
-                        .child(div().flex_none().w(END_WIDTH)),
+                        .child(div().flex_none().w(dp(END_WIDTH))),
                 )
                 .child(
                     div()
@@ -432,7 +432,7 @@ impl<R: Row> DetailView<R> {
 
 /// A cell of a fixed width.
 fn fixed(width: f32) -> Div {
-    div().flex_none().w(px(width)).truncate()
+    div().flex_none().w(dp(width)).truncate()
 }
 
 fn table_row() -> Div {

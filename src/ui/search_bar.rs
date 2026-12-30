@@ -9,9 +9,10 @@ use gpui_kit::{
         h_flex,
         input::{Escape, Input, InputEvent, InputState, MoveDown, MoveUp},
     },
-    div, prelude::*, px,
+    div, prelude::*,
 };
 
+use super::dp;
 use crate::term::TerminalView;
 
 pub struct Closed;
@@ -67,7 +68,7 @@ impl Render for SearchBar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         h_flex()
             .occlude()
-            .w(px(360.))
+            .w(dp(360.))
             .p_1()
             .gap_1()
             .rounded(cx.theme().radius)
@@ -99,7 +100,7 @@ impl Render for SearchBar {
             .children(self.position(cx).map(|position| {
                 div()
                     .flex_none()
-                    .text_size(px(12.))
+                    .text_size(dp(12.))
                     .text_color(cx.theme().muted_foreground)
                     .child(position)
             }))

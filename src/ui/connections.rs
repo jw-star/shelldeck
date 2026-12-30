@@ -1,29 +1,30 @@
 //! The connection manager: groups, saved connections, double-click to connect.
 
+mod keys;
 mod recent;
 
-use std::{cell::Cell, collections::HashSet, net::IpAddr};
+use std::{cell::Cell, collections::HashSet, net::IpAddr, rc::Rc};
 
 use gpui_kit::{
-    App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding, Render, SharedString,
+    App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding, Render, ScrollHandle, SharedString,
     Subscription, Task, Window, actions,
     component::{
-        ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _,
+        ActiveTheme as _, ElementExt as _, Icon, IconName, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariant, ButtonVariants as _},
         dialog::DialogButtonProps,
         h_flex,
-        input::{Input, InputEvent, InputState},
+        input::{Input, InputEvent, InputState, MoveDown, MoveUp},
         menu::{ContextMenuExt as _, PopupMenuItem},
         scroll::ScrollableElement as _,
         v_flex,
     },
-    div, prelude::*, px, svg,
+    div, prelude::*, svg,
 };
 
 use recent::Recent;
 
 use super::{
-    caption,
+    caption, dp,
     editor::{self, SecretChange},
     notify_error,
     vitals::COPIED_MARK,
@@ -55,6 +56,9 @@ pub struct ConnectionsView {
     damaged: Option<String>,
     collapsed: HashSet<String>,
     selected: Option<String>,
+    scroll: ScrollHandle,
+    /// The marked row was chosen with a key and may be out of sight.
+    reveal: Rc<Cell<bool>>,
     recent: Recent,
     /// The connection whose address was just copied, until its check mark goes.
     copied: Option<(String, Task<()>)>,
@@ -72,9 +76,9 @@ impl Focusable for ConnectionsView {
 
 impl ConnectionsView {
     pub fn new(store: Store, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("搜索名称、主机或用户"));
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("搜索名称、主机或用户（↑↓ 选择，回车连接）"));
         let filter_events = cx.subscribe_in(&filter, window, |this, _, event, _, cx| match event {
-            InputEvent::PressEnter { .. } => this.connect_only_match(cx),
+            InputEvent::PressEnter { .. } => this.connect_chosen(cx),
             _ => cx.notify(),
         });
         let (book, damaged) = match store.load() {
@@ -87,6 +91,8 @@ impl ConnectionsView {
             damaged,
             collapsed: HashSet::new(),
             selected: None,
+            scroll: ScrollHandle::new(),
+            reveal: Rc::default(),
             recent: Recent::new(RecentStore::new(data_dir().join("recent.json"))),
             copied: None,
             filter,
@@ -108,18 +114,9 @@ impl ConnectionsView {
         true
     }
 
-    fn matches(&self, profile: &Profile, cx: &App) -> bool {
-        let needle = self.filter.read(cx).value().trim().to_lowercase();
-        [&profile.name, &profile.host, &profile.user, &profile.group]
-            .iter()
-            .any(|text| text.to_lowercase().contains(&needle))
-    }
-
-    fn connect_only_match(&mut self, cx: &mut Context<Self>) {
-        let mut matches = self.book.profiles.iter().filter(|profile| self.matches(profile, cx));
-        if let (Some(profile), None) = (matches.next(), matches.next()) {
-            cx.emit(ConnectionsEvent::Connect(profile.clone()));
-        }
+    /// What is searched for, empty without a search.
+    fn needle(&self, cx: &App) -> String {
+        self.filter.read(cx).value().trim().to_lowercase()
     }
 
     pub fn edit(
@@ -237,9 +234,10 @@ impl ConnectionsView {
     }
 
     fn render_group(&self, group: &str, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let filtering = !self.filter.read(cx).value().trim().is_empty();
+        let needle = self.needle(cx);
+        let filtering = !needle.is_empty();
         let profiles: Vec<&Profile> =
-            self.book.in_group(group).filter(|profile| self.matches(profile, cx)).collect();
+            self.book.in_group(group).filter(|profile| matches(profile, &needle)).collect();
         if profiles.is_empty() && (filtering || group.is_empty()) {
             return None;
         }
@@ -255,7 +253,7 @@ impl ConnectionsView {
         let chevron = if collapsed { IconName::ChevronRight } else { IconName::ChevronDown };
         let header = h_flex()
             .id(SharedString::from(format!("group-{group}")))
-            .h(px(28.))
+            .h(dp(28.))
             .gap_1()
             .cursor_pointer()
             .text_color(cx.theme().muted_foreground)
@@ -302,22 +300,25 @@ impl ConnectionsView {
         h_flex()
             .id(SharedString::from(format!("profile-{}", profile.id)))
             .group("profile")
-            .h(px(40.))
-            .ml(px(8.))
+            .h(dp(40.))
+            .ml(dp(8.))
             .px_3()
             .gap_3()
             .rounded(cx.theme().radius)
             .cursor_pointer()
-            .when(selected, |row| row.bg(cx.theme().selection))
+            .when(selected, |row| {
+                let reveal = self.reveal_row();
+                row.bg(cx.theme().selection).on_prepaint(move |bounds, window, _| reveal(bounds, window))
+            })
             .when(!selected, |row| row.hover(|style| style.bg(cx.theme().list_hover)))
             .child(Icon::new(IconName::SquareTerminal).small().text_color(muted))
-            .child(div().w(px(200.)).truncate().child(profile.title().to_owned()))
+            .child(div().w(dp(200.)).truncate().child(profile.title().to_owned()))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(12.))
+                    .text_size(dp(12.))
                     .font_family(cx.theme().mono_font_family.clone())
                     .text_color(muted)
                     .child(address(profile)),
@@ -386,7 +387,7 @@ impl ConnectionsView {
     fn render_empty(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let filtering = !self.filter.read(cx).value().trim().is_empty();
         v_flex()
-            .py(px(56.))
+            .py(dp(56.))
             .gap_2()
             .items_center()
             .text_color(cx.theme().muted_foreground)
@@ -395,6 +396,17 @@ impl ConnectionsView {
                 empty.child(caption("点“新建连接”添加第一台服务器，之后双击就能连上", cx))
             })
     }
+}
+
+/// From top to bottom, with the ungrouped connections last.
+fn groups(book: &Book) -> Vec<&str> {
+    book.groups.iter().map(String::as_str).chain([""]).collect()
+}
+
+fn matches(profile: &Profile, needle: &str) -> bool {
+    [&profile.name, &profile.host, &profile.user, &profile.group]
+        .iter()
+        .any(|text| text.to_lowercase().contains(needle))
 }
 
 fn address(profile: &Profile) -> String {
@@ -428,31 +440,30 @@ pub fn store_secret(id: String, change: SecretChange, window: &mut Window, cx: &
 
 impl Render for ConnectionsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let names: Vec<String> =
-            self.book.groups.iter().cloned().chain(std::iter::once(String::new())).collect();
-        let groups: Vec<_> = names.iter().filter_map(|group| self.render_group(group, cx)).collect();
+        let groups: Vec<_> =
+            groups(&self.book).into_iter().filter_map(|group| self.render_group(group, cx)).collect();
         let is_empty = groups.is_empty();
         // A search looks through all of them already.
         let is_filtering = !self.filter.read(cx).value().trim().is_empty();
         let recent = if is_filtering { None } else { self.render_recent(cx) };
         let content = v_flex()
             .w_full()
-            .max_w(px(760.))
+            .max_w(dp(760.))
             .mx_auto()
             .px_6()
-            .pt(px(44.))
+            .pt(dp(44.))
             .pb_6()
             .gap_4()
             .child(
                 h_flex()
                     .gap_3()
                     .items_end()
-                    .child(svg().path(assets::MARK).size(px(34.)).text_color(cx.theme().ring))
+                    .child(svg().path(assets::MARK).size(dp(34.)).text_color(cx.theme().ring))
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(26.))
-                            .line_height(px(32.))
+                            .text_size(dp(26.))
+                            .line_height(dp(32.))
                             .font_weight(FontWeight::LIGHT)
                             .child("连接"),
                     )
@@ -463,7 +474,19 @@ impl Render for ConnectionsView {
                         cx.listener(|this, _, window, cx| this.edit(None, String::new(), window, cx)),
                     )),
             )
-            .child(Input::new(&self.filter).prefix(Icon::new(IconName::Search).small()).cleanable(true))
+            .child(
+                div()
+                    // Before the field, which would move its caret.
+                    .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
+                        cx.stop_propagation();
+                        this.move_selection(false, cx);
+                    }))
+                    .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
+                        cx.stop_propagation();
+                        this.move_selection(true, cx);
+                    }))
+                    .child(Input::new(&self.filter).prefix(Icon::new(IconName::Search).small()).cleanable(true)),
+            )
             .children(self.damaged.as_ref().map(|error| {
                 div().text_sm().text_color(cx.theme().danger).child(format!(
                     "连接配置文件无法读取（{error}）。修复或移走它之前，不会写入任何改动。"
@@ -476,7 +499,15 @@ impl Render for ConnectionsView {
             .key_context(KEY_CONTEXT)
             .size_full()
             .bg(cx.theme().background)
-            .child(div().size_full().child(content).overflow_y_scrollbar())
+            .child(
+                div()
+                    .id("connections-page")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(content),
+            )
+            .vertical_scrollbar(&self.scroll)
     }
 }
 

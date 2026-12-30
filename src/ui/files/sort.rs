@@ -68,10 +68,7 @@ fn names(entry: &Entry) -> Option<(&str, &str)> {
 impl FilesView {
     pub(super) fn sort_by(&mut self, column: Column, cx: &mut Context<Self>) {
         self.order = after_click(self.order, column);
-        // A shift-click range starts at the same file as before.
-        let anchor = self.anchor.and_then(|index| self.entries.get(index)).map(|entry| entry.path.clone());
-        self.entries = sorted(std::mem::take(&mut self.entries), self.order);
-        self.anchor = anchor.and_then(|path| self.entries.iter().position(|entry| entry.path == path));
+        self.set_entries(sorted(self.entries.clone(), self.order));
         self.list_scroll.scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
         cx.notify();
     }

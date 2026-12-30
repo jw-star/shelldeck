@@ -6,7 +6,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, TitleBar, WindowExt as _,
         button::{Button, ButtonVariants as _},
-        h_flex, v_flex,
+        h_flex, tooltip::Tooltip, v_flex,
     },
     div, prelude::*, px, svg,
 };
@@ -14,8 +14,10 @@ use gpui_kit::{
 use super::{
     confirm_discard,
     connections::{ConnectionsEvent, ConnectionsView, NewConnection},
+    dp,
     layout::Layout,
-    session::{SessionEvent, SessionView, Status},
+    session::{SessionEvent, SessionView},
+    settings_window,
     theme_menu::theme_button,
 };
 use crate::{
@@ -32,7 +34,7 @@ actions!(
     workspace,
     [
         CloseTab, ShowConnections, NextTab, PreviousTab, ToggleVitals, ToggleFiles, ToggleHistory,
-        ToggleBar, ToggleFullScreen, FindInTerminal, Quit
+        ToggleBar, ToggleFullScreen, FindInTerminal, OpenSettings, Quit
     ]
 );
 
@@ -44,6 +46,7 @@ struct SelectTab(usize);
 pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new(shortcuts::CLOSE_TAB.keys(), CloseTab, None),
+        KeyBinding::new(shortcuts::SETTINGS.keys(), OpenSettings, None),
         KeyBinding::new(shortcuts::CONNECTIONS.keys(), ShowConnections, None),
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-shift-]", NextTab, None),
@@ -65,6 +68,8 @@ pub fn init(cx: &mut App) {
 
 struct Tab {
     view: Entity<SessionView>,
+    /// Tells apart tabs with the same name. Stays when another one closes.
+    number: usize,
     _changes: Subscription,
 }
 
@@ -76,6 +81,15 @@ pub struct Workspace {
     /// 0 is the connection manager, `n` is `tabs[n - 1]`.
     active: usize,
     _subscriptions: Vec<Subscription>,
+}
+
+/// The lowest number that no other tab of this name has.
+fn free_number(taken: &[usize]) -> usize {
+    (1..).find(|number| !taken.contains(number)).unwrap_or_default()
+}
+
+fn suffix(number: usize) -> Option<String> {
+    (number > 1).then(|| format!("({number})"))
 }
 
 impl Workspace {
@@ -162,7 +176,10 @@ impl Workspace {
             }
             cx.notify();
         });
-        self.tabs.push(Tab { view, _changes: changes });
+        let title = view.read(cx).title();
+        let same_name = self.tabs.iter().filter(|tab| tab.view.read(cx).title() == title);
+        let number = free_number(&same_name.map(|tab| tab.number).collect::<Vec<_>>());
+        self.tabs.push(Tab { view, number, _changes: changes });
         self.select(self.tabs.len(), window, cx);
     }
 
@@ -182,7 +199,14 @@ impl Workspace {
 
     fn title(&self, cx: &App) -> SharedString {
         match self.active.checked_sub(1) {
-            Some(index) => self.tabs[index].view.read(cx).title(),
+            Some(index) => {
+                let Tab { view, number, .. } = &self.tabs[index];
+                let title = view.read(cx).title();
+                match suffix(*number) {
+                    Some(suffix) => format!("{title} {suffix}").into(),
+                    None => title,
+                }
+            }
             None => "ShellDeck".into(),
         }
     }
@@ -268,7 +292,7 @@ impl Workspace {
             .h_full()
             .px_3()
             .gap_2()
-            .text_size(px(12.5))
+            .text_size(dp(12.5))
             .border_r_1()
             .border_color(theme.border)
             .text_color(if active { theme.foreground } else { theme.muted_foreground })
@@ -288,17 +312,20 @@ impl Workspace {
 
     fn render_session_tab(&self, index: usize, tab: &Tab, cx: &Context<Self>) -> impl IntoElement + use<> {
         let view = tab.view.read(cx);
-        let color = match view.status() {
-            Status::Connecting => cx.theme().warning,
-            Status::Connected => cx.theme().success,
-            Status::Failed => cx.theme().danger,
-            Status::Ended => cx.theme().muted_foreground,
-        };
+        let session = tab.view.clone();
         let label = h_flex()
+            .id(("tab-label", index))
+            .h_full()
             .gap_2()
             .min_w_0()
-            .child(div().flex_none().size(px(7.)).rounded_full().bg(color))
-            .child(div().max_w(px(160.)).truncate().child(view.title()));
+            // As wide for every status, so that the tabs stay in place.
+            .child(h_flex().flex_none().size(dp(14.)).justify_center().child(view.status().mark(cx)))
+            .child(div().max_w(dp(160.)).truncate().child(view.title()))
+            .children(suffix(tab.number).map(|suffix| div().flex_none().child(suffix)))
+            .tooltip(move |window, cx| {
+                let view = session.read(cx);
+                Tooltip::new(format!("{}\n{}", view.title(), view.summary(cx))).build(window, cx)
+            });
         self.render_tab(index, label.into_any_element(), cx)
             .child(
                 div()
@@ -326,7 +353,7 @@ impl Workspace {
     fn render_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let home = h_flex()
             .gap_2()
-            .child(svg().path(assets::MARK).size(px(15.)).text_color(cx.theme().ring))
+            .child(svg().path(assets::MARK).size(dp(15.)).text_color(cx.theme().ring))
             .child("连接");
         let layout = self.layout.read(cx);
         let panes = (self.active > 0).then(|| {
@@ -399,7 +426,15 @@ impl Workspace {
                 h_flex()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .when(self.active == 0, |button| button.pr_2())
-                    .child(theme_button()),
+                    .child(theme_button())
+                    .child(
+                        Button::new("settings")
+                            .ghost()
+                            .small()
+                            .icon(IconName::Settings)
+                            .tooltip(shortcuts::SETTINGS.tip("设置"))
+                            .on_click(|_, window, cx| settings_window::open(window, cx)),
+                    ),
             )
             .children(panes)
     }
@@ -434,6 +469,7 @@ impl Render for Workspace {
             .size_full()
             .text_color(cx.theme().foreground)
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| this.close_active(window, cx)))
+            .on_action(cx.listener(|_, _: &OpenSettings, window, cx| settings_window::open(window, cx)))
             .on_action(cx.listener(|this, _: &ShowConnections, window, cx| this.select(0, window, cx)))
             .on_action(cx.listener(|this, _: &NextTab, window, cx| this.step(1, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousTab, window, cx| {
@@ -462,5 +498,18 @@ impl Render for Workspace {
             }))
             .child(self.render_bar(cx))
             .child(div().flex_1().min_h_0().child(content))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_second_tab_of_a_name_gets_a_number() {
+        assert_eq!(suffix(free_number(&[])), None);
+        assert_eq!(suffix(free_number(&[1])).as_deref(), Some("(2)"));
+        // The second was closed.
+        assert_eq!(free_number(&[1, 3]), 2);
     }
 }

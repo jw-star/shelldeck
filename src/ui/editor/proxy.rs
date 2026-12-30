@@ -8,7 +8,7 @@ use gpui_kit::{
         radio::{Radio, RadioGroup},
         v_flex,
     },
-    prelude::*, px,
+    prelude::*,
 };
 
 use super::{Editor, SecretChange, field, labeled, parse_port};
@@ -18,6 +18,7 @@ use crate::{
         client::Secret,
         proxy::{ProxyKind, ProxyServer},
     },
+    ui::dp,
 };
 
 /// In the order of the choices on screen.
@@ -77,7 +78,7 @@ impl ProxyForm {
                 form.child(
                     row()
                         .child(labeled("代理地址", Input::new(&self.host), cx).flex_1())
-                        .child(labeled("代理端口", Input::new(&self.port), cx).w(px(84.))),
+                        .child(labeled("代理端口", Input::new(&self.port), cx).w(dp(84.))),
                 )
                 .child(
                     row().child(labeled("代理用户名", Input::new(&self.user), cx).flex_1()).child(

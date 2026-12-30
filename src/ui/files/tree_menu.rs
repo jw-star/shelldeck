@@ -12,20 +12,22 @@ impl FilesView {
         cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
         let view = view.clone();
-        menu.submenu("新建", window, cx, move |menu, _, _| {
-            let item = |label: &'static str, new: New| {
-                let (view, folder) = (view.clone(), folder.clone());
-                PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                    view.update(cx, |this, cx| this.ask_new(new, folder.clone(), window, cx));
-                })
-            };
-            menu.item(item("文件夹…", New::Folder)).item(item("文件…", New::File))
-        })
+        menu.submenu("新建", window, cx, move |menu, _, _| Self::new_items(&view, &folder, menu))
+    }
+
+    pub(super) fn new_items(view: &Entity<Self>, folder: &RemotePath, menu: PopupMenu) -> PopupMenu {
+        let item = |label: &'static str, new: New| {
+            let (view, folder) = (view.clone(), folder.clone());
+            PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                view.update(cx, |this, cx| this.ask_new(new, folder.clone(), window, cx));
+            })
+        };
+        menu.item(item("文件夹…", New::Folder)).item(item("文件…", New::File))
     }
 
     pub(super) fn tree_menu(view: &Entity<Self>, menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>) -> PopupMenu {
         let this = view.read(cx);
-        let row = pane::row_under_mouse(&this.tree_scroll, pane::TREE_PADDING, window);
+        let row = pane::row_under_mouse(&this.tree_scroll, pane::TREE_PADDING, window, cx);
         let Some(path) = row.and_then(|row| this.tree_rows().into_iter().nth(row)).map(|row| row.path) else {
             return menu;
         };
@@ -64,8 +66,10 @@ impl FilesView {
         }))
         .separator()
         .item(
-            item("下载", |this, path, _, cx| {
-                this.start(Job::Download { source: path, folder: downloads_dir() }, cx);
+            item("下载", |this, path, window, cx| {
+                if let Some(folder) = this.download_folder(window, cx) {
+                    this.start(Job::Download { source: path, folder }, cx);
+                }
             })
             .disabled(is_root),
         )

@@ -328,7 +328,7 @@ mod tests {
 
     #[test]
     fn full_screen_programs_and_pasted_blocks_are_ignored() {
-        let mut model = Model::new(size(40, 6));
+        let mut model = Model::new(size(40, 6), 100);
         model.feed(b"\x1b[?1049h:", &DARK);
         let mut tracker = CommandTracker::default();
         type_text(&mut tracker, &mut model, "wq", true);

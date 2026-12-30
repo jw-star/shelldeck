@@ -9,7 +9,7 @@ use gpui_kit::{
 
 use crate::{
     assets::AppAssets,
-    files, shortcuts,
+    files, preferences, shortcuts,
     ssh::{AuthMethod, Target, hostkeys::HostKeyStore},
     settings::SettingsStore,
     store::Store,
@@ -19,7 +19,7 @@ use crate::{
         session::parse_address,
         workspace::{
             CloseTab, FindInTerminal, NextTab, PreviousTab, Quit, ShowConnections, ToggleBar, ToggleFiles,
-            ToggleFullScreen, ToggleHistory, ToggleVitals, Workspace,
+            ToggleFullScreen, ToggleHistory, ToggleVitals, OpenSettings, Workspace,
         },
     },
 };
@@ -53,7 +53,9 @@ pub fn run() {
         set_locale("zh-CN");
         term::view::init(cx);
         ui::init(cx);
-        themes::init(SettingsStore::new(files::data_dir().join("settings.json")), cx);
+        let settings = SettingsStore::new(files::data_dir().join("settings.json"));
+        preferences::init(settings.clone(), cx);
+        themes::init(settings, cx);
         cx.bind_keys([
             KeyBinding::new(shortcuts::QUIT.keys(), Quit, None),
             #[cfg(target_os = "macos")]
@@ -87,6 +89,8 @@ pub fn run() {
 fn menus() -> Vec<Menu> {
     vec![
         Menu::new("ShellDeck").items([
+            MenuItem::action("设置…", OpenSettings),
+            MenuItem::separator(),
             MenuItem::action("隐藏 ShellDeck", HideApp),
             MenuItem::separator(),
             MenuItem::action("退出 ShellDeck", Quit),

@@ -4,7 +4,7 @@ use std::{fs, io, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::files;
+use crate::{files, preferences::Preferences};
 
 /// Widths in the file list, in pixels. The name takes what they leave.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,11 +31,17 @@ pub struct Settings {
     /// The file pane goes where the terminal goes.
     pub follow_terminal: bool,
     pub file_columns: FileColumns,
+    pub preferences: Preferences,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { theme: None, follow_terminal: true, file_columns: FileColumns::default() }
+        Self {
+            theme: None,
+            follow_terminal: true,
+            file_columns: FileColumns::default(),
+            preferences: Preferences::default(),
+        }
     }
 }
 
@@ -76,8 +82,11 @@ mod tests {
         assert_eq!(store.load().unwrap(), Settings::default());
         store.update(|settings| Settings { theme: Some("nord".into()), ..settings }).unwrap();
         store.update(|settings| Settings { follow_terminal: false, ..settings }).unwrap();
+        let preferences = Preferences { font_size: 17, ..Preferences::default() };
+        store.update(|settings| Settings { preferences, ..settings }).unwrap();
         let settings = store.load().unwrap();
         assert_eq!((settings.theme.as_deref(), settings.follow_terminal), (Some("nord"), false));
+        assert_eq!(settings.preferences.font_size, 17);
     }
 
     #[test]

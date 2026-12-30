@@ -4,6 +4,7 @@ pub mod app;
 pub mod assets;
 pub mod files;
 pub mod folders;
+pub mod preferences;
 pub mod preview;
 pub mod recent;
 pub mod secrets;
