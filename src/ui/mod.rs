@@ -19,7 +19,7 @@ pub mod vitals;
 mod window;
 pub mod workspace;
 
-pub use window::window_options;
+pub use window::{refresh_hover, window_options};
 
 use gpui_kit::{App, Div, Pixels, Rems, SharedString, Window, component::ActiveTheme as _, div, prelude::*, px, rems};
 

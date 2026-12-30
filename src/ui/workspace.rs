@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 
 use super::{
-    confirm_discard,
+    confirm_discard, refresh_hover,
     connections::{ConnectionsEvent, ConnectionsView, NewConnection},
     dp,
     layout::Layout,
@@ -384,6 +384,7 @@ impl Workspace {
         TitleBar::new()
             // Linux only, where its button would close the window without asking.
             .on_close_window(cx.listener(|this, _, window, cx| {
+                refresh_hover(window);
                 this.leave_all(window, cx, |_, cx| cx.quit());
             }))
             .child(

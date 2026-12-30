@@ -16,7 +16,7 @@ use gpui_kit::{
 };
 
 use super::{
-    Answer, caption, confirm, confirm_discard, dp,
+    Answer, caption, confirm, confirm_discard, dp, refresh_hover,
     files::FilesView,
     format, notify_error, settings_window,
     workspace::{CloseTab, FindInTerminal, OpenSettings},
@@ -408,7 +408,10 @@ impl PreviewView {
 
     fn render_title(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         // Linux only, where its button would close the window without asking.
-        let close = cx.listener(|this, _, window, cx| this.ask_close(window, cx));
+        let close = cx.listener(|this, _, window, cx| {
+            refresh_hover(window);
+            this.ask_close(window, cx);
+        });
         TitleBar::new().on_close_window(close).child(
             h_flex()
                 .flex_1()
