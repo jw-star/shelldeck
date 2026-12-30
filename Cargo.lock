@@ -7909,7 +7909,7 @@ dependencies = [
 
 [[package]]
 name = "shelldeck"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",
