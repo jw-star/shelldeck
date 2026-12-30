@@ -1,6 +1,6 @@
 # ShellDeck
 
-macOS 和 Windows 上的 SSH 客户端：终端、文件和服务器监控放在一个窗口里。用 Rust 和 GPUI 写成。
+macOS、Windows 和 Linux 上的 SSH 客户端：终端、文件和服务器监控放在一个窗口里。用 Rust 和 GPUI 写成。
 
 [下载最新版](https://github.com/jw-star/shelldeck/releases/latest) · [快捷键](#快捷键) · [数据和安全](#数据和安全) · [已知限制](#已知限制)
 
@@ -47,11 +47,18 @@ M 系列芯片下载 `macos-arm64.dmg`，Intel 芯片下载 `macos-intel.dmg`。
 1. 解压 zip，双击 `ShellDeck.exe`，不用安装。
 2. 出现“Windows 已保护你的电脑”时，点“更多信息 → 仍要运行”。
 
+**Linux，64 位（x86-64）**
+
+支持 Ubuntu 22.04、Debian 12 和更新的系统，Fedora、Arch、openSUSE 的新版本也可以。
+
+1. 下载 `linux-x64.AppImage`，右键 → 属性，勾选“允许作为程序执行”，或者运行 `chmod +x ShellDeck-*.AppImage`。
+2. 双击打开，不用安装。
+
 有新版本时，标题栏的齿轮上会出现小圆点，在设置里可以查看更新内容和下载。
 
 ## 快捷键
 
-| 操作 | macOS | Windows |
+| 操作 | macOS | Windows、Linux |
 | --- | --- | --- |
 | 新建连接 | ⌘N | Ctrl+Shift+N |
 | 打开连接管理器 | ⌘T | Ctrl+Shift+T |
@@ -65,7 +72,7 @@ M 系列芯片下载 `macos-arm64.dmg`，Intel 芯片下载 `macos-intel.dmg`。
 <details>
 <summary>全部快捷键</summary>
 
-| 操作 | macOS | Windows |
+| 操作 | macOS | Windows、Linux |
 | --- | --- | --- |
 | 切换标签页 | ⌘1–⌘9、⇧⌘[、⇧⌘]、⌃Tab | Ctrl+Alt+1–9、Ctrl+Tab |
 | 显示或隐藏监控栏 | ⇧⌘M | Ctrl+Shift+M |
@@ -80,16 +87,16 @@ M 系列芯片下载 `macos-arm64.dmg`，Intel 芯片下载 `macos-intel.dmg`。
 
 </details>
 
-Windows 上 Ctrl+C 仍然是中断命令。程序在 vim、top 等里接管鼠标时，按住 ⇧ 可以照常选中文字。
+Windows 和 Linux 上 Ctrl+C 仍然是中断命令。程序在 vim、top 等里接管鼠标时，按住 ⇧ 可以照常选中文字。
 
 ## 数据和安全
 
-- **密码只存在系统里**：密码、私钥口令和代理密码保存在 macOS 钥匙串或 Windows 凭据管理器，不写进配置文件。
+- **密码只存在系统里**：密码、私钥口令和代理密码保存在 macOS 钥匙串、Windows 凭据管理器或 Linux 的密钥环（GNOME Keyring、KWallet），不写进配置文件。
 - **核对主机指纹**：第一次连接要你确认；以后指纹变了会拦下连接，此时还没有发送任何密码。
 - **文件内容不写入硬盘**：在 ShellDeck 里编辑的文件只放在内存里。用其他程序打开时，会下载一份临时副本。
 - **更新检查**：每天向 GitHub 查询一次最新版本，不发送服务器或个人信息，可以在设置里关掉。
 
-连接、设置和主机指纹保存在 `~/Library/Application Support/ShellDeck`，Windows 上是 `%APPDATA%\ShellDeck`。
+连接、设置和主机指纹保存在 `~/Library/Application Support/ShellDeck`，Windows 上是 `%APPDATA%\ShellDeck`，Linux 上是 `~/.config/ShellDeck`。
 
 ## 已知限制
 
@@ -98,6 +105,7 @@ Windows 上 Ctrl+C 仍然是中断命令。程序在 vim、top 等里接管鼠�
 - 超过 10 MB 的文件只能查看，不能编辑；用其他程序打开时，超过 16 MB 不会自动传回。
 - 删除用的是服务器上的 `rm` 命令，只允许 SFTP 的服务器上删不了。
 - 不支持 ssh-agent、跳板机、端口转发，也不读取 `~/.ssh/config`。
+- Linux 上没有密钥环时不能保存密码，每次连接都要输入。
 - macOS 上更新版本后，系统会再问一次钥匙串授权，点“始终允许”即可。
 
 ## 开发
@@ -107,6 +115,7 @@ cargo run
 cargo test
 scripts/dmg.sh           # 给这台 Mac 的芯片打包
 scripts/dmg.sh x86_64    # Intel 版，先运行 rustup target add x86_64-apple-darwin
+scripts/appimage.sh      # Linux 版，在 Linux 上运行
 ```
 
 `src/ssh/` 是连接、SFTP 和监控，`src/term/` 是终端，`src/ui/` 是界面，`src/themes/` 是配色。
