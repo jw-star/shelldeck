@@ -4,7 +4,7 @@ version = "0.8.2"
 edition = "2024"
 license = "MIT"
 rust-version = "1.101"
-description = "A native SSH workspace for macOS and Windows: terminals, files and live server vitals."
+description = "A native SSH workspace for macOS, Windows and Linux: terminals, files and live server vitals."
 
 [dependencies]
 gpui-kit = { version = "1.1", features = ["syntect"] }
@@ -26,10 +26,20 @@ tokio-socks = "0.5.3"
 base64 = "0.22"
 encoding_rs = "0.8"
 tempfile = "3"
-# With the encryption and the proxy of the system.
-reqwest = { version = "0.12", default-features = false, features = ["native-tls", "system-proxy"] }
+# The encryption is added for each system below.
+reqwest = { version = "0.12", default-features = false, features = ["system-proxy"] }
 # The languages behind the "syntect" feature, for their names.
 two-face = { version = "0.4", default-features = false, features = ["syntect-fancy"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+# Without a Secret Service, keyring only pretends to store passwords.
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust", "vendored"] }
+# Not the OpenSSL of the system: which version there is depends on the distribution.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFError", "CFURL"] }

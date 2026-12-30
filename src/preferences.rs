@@ -11,8 +11,16 @@ use crate::{
     settings::{Settings, SettingsStore},
 };
 
-/// Comes with the system.
-pub const DEFAULT_FONT: &str = if cfg!(target_os = "macos") { "Menlo" } else { "Consolas" };
+/// The first that is installed is the default. macOS and Windows come with theirs.
+const DEFAULT_FONTS: &[&str] = if cfg!(target_os = "macos") {
+    &["Menlo"]
+} else if cfg!(windows) {
+    &["Consolas"]
+} else {
+    &["DejaVu Sans Mono", "Noto Sans Mono", "Liberation Mono", "Adwaita Mono", "Ubuntu Mono"]
+};
+/// Always there, but not monospaced.
+const ANY_FONT: &str = ".SystemUIFont";
 pub const DEFAULT_FONT_SIZE: u8 = 13;
 const MIN_FONT_SIZE: u8 = 9;
 const MAX_FONT_SIZE: u8 = 28;
@@ -133,6 +141,7 @@ pub struct Current {
     preferences: Preferences,
     /// The chosen font if it is installed. A fallback would not be monospaced.
     font: SharedString,
+    default_font: SharedString,
 }
 
 impl Global for Current {}
@@ -140,14 +149,28 @@ impl Global for Current {}
 /// A file that cannot be read means the defaults here; saving reports it.
 pub fn init(store: SettingsStore, cx: &mut App) {
     let preferences = store.load().unwrap_or_default().preferences.within_limits();
-    let font = installed(&preferences, cx);
-    cx.set_global(Current { store, preferences, font });
+    let default_font = default_font_of(|| cx.text_system().all_font_names());
+    let font = installed(&preferences, &default_font, cx);
+    cx.set_global(Current { store, preferences, font, default_font });
 }
 
-fn installed(preferences: &Preferences, cx: &App) -> SharedString {
+/// Listing the fonts takes a while, so it is only done where there is a choice.
+fn default_font_of(installed: impl FnOnce() -> Vec<String>) -> SharedString {
+    if let [only] = DEFAULT_FONTS {
+        return (*only).into();
+    }
+    first_installed(DEFAULT_FONTS, &installed()).into()
+}
+
+fn first_installed(wanted: &[&'static str], installed: &[String]) -> &'static str {
+    let is_installed = |font: &&&str| installed.iter().any(|name| name == **font);
+    wanted.iter().find(is_installed).copied().unwrap_or(ANY_FONT)
+}
+
+fn installed(preferences: &Preferences, default: &SharedString, cx: &App) -> SharedString {
     let chosen = preferences.font.as_ref();
     let found = chosen.filter(|font| cx.text_system().all_font_names().contains(font));
-    found.map_or(DEFAULT_FONT.into(), |font| font.clone().into())
+    found.map_or(default.clone(), |font| font.clone().into())
 }
 
 pub fn current(cx: &App) -> &Preferences {
@@ -159,6 +182,11 @@ pub fn font(cx: &App) -> &SharedString {
     &cx.global::<Current>().font
 }
 
+/// What the terminal uses until another font is chosen.
+pub fn default_font(cx: &App) -> &SharedString {
+    &cx.global::<Current>().default_font
+}
+
 /// Takes effect right away. The error is about remembering it.
 pub fn change(cx: &mut App, change: impl FnOnce(Preferences) -> Preferences) -> io::Result<()> {
     let before = current(cx).clone();
@@ -166,7 +194,11 @@ pub fn change(cx: &mut App, change: impl FnOnce(Preferences) -> Preferences) -> 
     if preferences == before {
         return Ok(());
     }
-    let font = if preferences.font == before.font { font(cx).clone() } else { installed(&preferences, cx) };
+    let font = if preferences.font == before.font {
+        font(cx).clone()
+    } else {
+        installed(&preferences, default_font(cx), cx)
+    };
     let state = cx.global_mut::<Current>();
     state.preferences = preferences.clone();
     state.font = font;
@@ -178,6 +210,14 @@ pub fn change(cx: &mut App, change: impl FnOnce(Preferences) -> Preferences) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_default_font_is_one_that_is_there() {
+        let installed = ["Cantarell", "Liberation Mono", "Noto Sans Mono"].map(String::from);
+        let wanted = ["DejaVu Sans Mono", "Noto Sans Mono", "Liberation Mono"];
+        assert_eq!(first_installed(&wanted, &installed), "Noto Sans Mono");
+        assert_eq!(first_installed(&wanted, &installed[..1]), ANY_FONT);
+    }
 
     #[test]
     fn values_out_of_range_are_brought_back() {

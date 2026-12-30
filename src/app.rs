@@ -2,7 +2,7 @@
 
 use gpui_kit::{
     App, Bounds, KeyBinding, Menu, MenuItem, OsAction, WindowBounds, WindowOptions, actions,
-    component::{TitleBar, input, set_locale},
+    component::{input, set_locale},
     prelude::*,
     px, size,
 };
@@ -77,7 +77,7 @@ pub fn run() {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(640.), px(420.))),
-            ..TitleBar::window_options()
+            ..ui::window_options()
         };
         gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| Workspace::new(store, hosts, target, window, cx))

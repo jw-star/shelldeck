@@ -1,12 +1,24 @@
-//! Keyboard shortcuts and the few names that differ between macOS and Windows.
+//! Keyboard shortcuts and the few names that differ between the systems.
 //!
-//! On Windows, Ctrl with a letter belongs to the shell (Ctrl-C interrupts), so
+//! On Windows and Linux, Ctrl with a letter belongs to the shell (Ctrl-C interrupts), so
 //! shortcuts that work in the terminal add Shift, as other terminals there do.
 
 const IS_MAC: bool = cfg!(target_os = "macos");
 
-pub const SECRET_STORE: &str = if IS_MAC { "系统钥匙串" } else { "Windows 凭据管理器" };
-pub const REVEAL_FILE: &str = if IS_MAC { "在访达中显示" } else { "在资源管理器中显示" };
+pub const SECRET_STORE: &str = if IS_MAC {
+    "系统钥匙串"
+} else if cfg!(windows) {
+    "Windows 凭据管理器"
+} else {
+    "系统密钥环"
+};
+pub const REVEAL_FILE: &str = if IS_MAC {
+    "在访达中显示"
+} else if cfg!(windows) {
+    "在资源管理器中显示"
+} else {
+    "在文件管理器中显示"
+};
 /// Runs the selected command in the history popup.
 pub const RUN_KEY: &str = if IS_MAC { "⌘回车" } else { "Ctrl+回车" };
 
@@ -15,6 +27,7 @@ struct Keys(&'static str, &'static str);
 
 pub struct Shortcut {
     mac: Keys,
+    /// Linux has the same.
     windows: Keys,
 }
 

@@ -44,9 +44,11 @@ pub use paint::to_hsla;
 use paint::{Face, cell_bounds, paint, palette, prepare, shape};
 
 const KEY_CONTEXT: &str = "Terminal";
-/// These come with the system.
+/// These come with the system, on Linux with most desktops.
 const CJK_FALLBACKS: [&str; 3] = if cfg!(target_os = "macos") {
     ["PingFang SC", "Hiragino Sans GB", "Apple Color Emoji"]
+} else if cfg!(target_os = "linux") {
+    ["Noto Sans Mono CJK SC", "Noto Sans CJK SC", "Noto Color Emoji"]
 } else {
     ["Microsoft YaHei UI", "Segoe UI Symbol", "Segoe UI Emoji"]
 };

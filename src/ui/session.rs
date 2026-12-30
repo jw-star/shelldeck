@@ -677,7 +677,7 @@ async fn load_secret(id: String) -> Result<Option<Secret>, String> {
     let loaded = ssh::run(async move { tokio::task::spawn_blocking(move || secrets::load(&id)).await });
     match loaded.await {
         Ok(Ok(Ok(secret))) => Ok(secret),
-        Ok(Ok(Err(error))) => Err(format!("无法读取{SECRET_STORE}：{error}")),
+        Ok(Ok(Err(error))) => Err(format!("无法读取{SECRET_STORE}：{}", secrets::reason(&error))),
         _ => Err(format!("无法读取{SECRET_STORE}")),
     }
 }

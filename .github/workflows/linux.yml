@@ -1,0 +1,66 @@
+name: Linux
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push makes an unfinished run of the same branch pointless.
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  LIBRARIES: libfontconfig-dev libfreetype-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+
+jobs:
+  check:
+    name: Lint and test
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - name: Install libraries
+        run: sudo apt-get update -q && sudo apt-get install -qy $LIBRARIES gnome-keyring openssh-server
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - name: Test the keyring
+        env:
+          SHELLDECK_KEYCHAIN_SERVICE: ShellDeckTest
+        run: |
+          dbus-run-session -- bash -ec '
+            echo -n test | gnome-keyring-daemon --unlock --components=secrets
+            cargo test --locked --test keychain -- --ignored'
+
+  build:
+    name: Build the AppImage
+    # The older the system, the more others the program runs on.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Install libraries
+        run: sudo apt-get update -q && sudo apt-get install -qy $LIBRARIES squashfs-tools
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: scripts/appimage.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ShellDeck-linux
+          path: target/ShellDeck-*.AppImage
+          if-no-files-found: error

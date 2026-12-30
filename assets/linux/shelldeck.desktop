@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=ShellDeck
+GenericName=SSH Client
+GenericName[zh_CN]=SSH 客户端
+Comment=SSH terminals, files and live server vitals
+Comment[zh_CN]=SSH 终端、文件和服务器监控
+Exec=shelldeck
+Icon=shelldeck
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=ssh;sftp;terminal;
+StartupWMClass=shelldeck

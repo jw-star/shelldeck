@@ -1,7 +1,7 @@
 //! Files open for reading and editing. Each has a window of its own, so that
 //! closing one leaves the terminal alone.
 
-use gpui_kit::{Bounds, WindowBounds, WindowOptions, component::TitleBar, point, size};
+use gpui_kit::{Bounds, WindowBounds, WindowOptions, point, size};
 
 use super::*;
 use crate::{ssh::sftp::Entry, ui::preview::PreviewEvent};
@@ -65,7 +65,7 @@ impl SessionView {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(480.), px(320.))),
             display_id: display,
-            ..TitleBar::window_options()
+            ..crate::ui::window_options()
         }
     }
 

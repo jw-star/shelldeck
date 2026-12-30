@@ -431,7 +431,7 @@ pub fn store_secret(id: String, change: SecretChange, window: &mut Window, cx: &
             if let Ok(Ok(Err(error))) = done.await {
                 // The window may have closed while the keychain was asking.
                 let _ = cx.update(|window, cx| {
-                    notify_error(format!("无法更新{SECRET_STORE}：{error}"), window, cx);
+                    notify_error(format!("无法更新{SECRET_STORE}：{}", secrets::reason(&error)), window, cx);
                 });
             }
         })

@@ -407,7 +407,9 @@ impl PreviewView {
     }
 
     fn render_title(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        TitleBar::new().child(
+        // Linux only, where its button would close the window without asking.
+        let close = cx.listener(|this, _, window, cx| this.ask_close(window, cx));
+        TitleBar::new().on_close_window(close).child(
             h_flex()
                 .flex_1()
                 .min_w_0()

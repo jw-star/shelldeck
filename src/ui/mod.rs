@@ -16,7 +16,10 @@ pub mod settings_window;
 pub mod theme_menu;
 pub mod transfers;
 pub mod vitals;
+mod window;
 pub mod workspace;
+
+pub use window::window_options;
 
 use gpui_kit::{App, Div, Pixels, Rems, SharedString, Window, component::ActiveTheme as _, div, prelude::*, px, rems};
 

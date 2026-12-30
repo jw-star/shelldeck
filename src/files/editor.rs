@@ -1,10 +1,8 @@
 //! Which program a copy of a remote text file is opened in.
 
-use std::{
-    io,
-    path::Path,
-    process::{Child, Command},
-};
+#[cfg(not(target_os = "linux"))]
+use std::process::Command;
+use std::{io, path::Path, process::Child};
 
 /// Opening these shows or installs them, or runs what is in them.
 const NOT_EDITED: [&str; 11] = [
@@ -48,8 +46,20 @@ fn spawn(path: &Path) -> io::Result<Child> {
     Command::new("notepad.exe").arg(path).spawn()
 }
 
+#[cfg(target_os = "linux")]
+fn spawn(path: &Path) -> io::Result<Child> {
+    let editor = linux::chosen_editor(path)
+        .ok_or_else(|| io::Error::other("没有找到文本编辑器，请先安装一个"))?;
+    editor.command(path).spawn()
+}
+
 #[cfg(windows)]
 mod windows;
+
+/// The tests need no Linux.
+#[cfg(any(target_os = "linux", all(test, unix)))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod linux;
 
 #[cfg(target_os = "macos")]
 mod macos {

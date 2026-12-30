@@ -5,8 +5,10 @@
 // It needs the system's sshd and Unix permissions.
 #![cfg(unix)]
 
+mod support;
+
 use std::{
-    net::{TcpListener, TcpStream},
+    net::TcpStream,
     os::unix::fs::PermissionsExt,
     path::Path,
     process::{Child, Command, Stdio},
@@ -14,7 +16,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use futures::{StreamExt as _, channel::mpsc};
 use russh::{
     MethodKind, MethodSet,
     keys::{Algorithm, PrivateKey},
@@ -22,8 +23,8 @@ use russh::{
 };
 use shelldeck::preview::{self, EDIT_LIMIT, Extent, Part, TEXT_LIMIT};
 use shelldeck::ssh::{
-    AuthMethod, ConnectError, GridSize, Prompt, Session, ShellInput, ShellOutput, Target,
-    client::{Secret, ServerAddress, connect},
+    AuthMethod, ConnectError, GridSize, Session, ShellInput, ShellOutput, Target,
+    client::{Secret, ServerAddress},
     hostkeys::HostKeyStore,
     sftp::{FileError, RemotePath},
     probe::Update,
@@ -31,6 +32,7 @@ use shelldeck::ssh::{
     processes::{EndError, ProcessId, Signal},
     vitals::VitalsUpdate,
 };
+use support::{Answers, Sshd, free_port, log_in};
 use tempfile::TempDir;
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
@@ -38,155 +40,6 @@ use tokio::{
 };
 
 const SIZE: GridSize = GridSize { columns: 80, rows: 24, cell_width: 8, cell_height: 18 };
-
-struct Sshd {
-    dir: TempDir,
-    port: u16,
-    child: Child,
-}
-
-impl Drop for Sshd {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
-}
-
-fn keygen(path: &Path, passphrase: &str) {
-    let status = Command::new("ssh-keygen")
-        .args(["-q", "-t", "ed25519", "-N", passphrase, "-f"])
-        .arg(path)
-        .status()
-        .unwrap();
-    assert!(status.success());
-}
-
-impl Sshd {
-    fn start() -> Self {
-        let dir = TempDir::new().unwrap();
-        keygen(&dir.path().join("host"), "");
-        keygen(&dir.path().join("client"), "");
-        keygen(&dir.path().join("locked"), "open sesame");
-        let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
-        std::fs::write(
-            dir.path().join("authorized_keys"),
-            read("client.pub") + &read("locked.pub"),
-        )
-        .unwrap();
-        let port = free_port();
-        let child = Self::spawn(dir.path(), port);
-        Self { dir, port, child }
-    }
-
-    /// Its file server ends when a file gets larger than a few blocks.
-    fn start_with_fragile_files() -> Self {
-        let mut sshd = Self::start();
-        sshd.child.kill().unwrap();
-        sshd.child.wait().unwrap();
-        let limited = "trap '' XFSZ; ulimit -f 8; exec /usr/libexec/sftp-server";
-        sshd.child = Self::spawn_with(sshd.dir.path(), sshd.port, limited);
-        sshd
-    }
-
-    fn spawn(dir: &Path, port: u16) -> Child {
-        Self::spawn_with(dir, port, "/usr/libexec/sftp-server")
-    }
-
-    fn spawn_with(dir: &Path, port: u16, sftp: &str) -> Child {
-        let dir_text = dir.display();
-        let config = format!(
-            "Port {port}\nListenAddress 127.0.0.1\nHostKey {dir_text}/host\nPidFile none\n\
-             AuthorizedKeysFile {dir_text}/authorized_keys\nStrictModes no\nUsePAM no\n\
-             PasswordAuthentication no\nSubsystem sftp {sftp}\n"
-        );
-        std::fs::write(dir.join("config"), config).unwrap();
-        let child = Command::new("/usr/sbin/sshd")
-            .arg("-D")
-            .arg("-f")
-            .arg(dir.join("config"))
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while TcpStream::connect(("127.0.0.1", port)).is_err() {
-            assert!(Instant::now() < deadline, "sshd did not start");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        child
-    }
-
-    fn replace_host_key(&mut self) {
-        self.child.kill().unwrap();
-        self.child.wait().unwrap();
-        for name in ["host", "host.pub"] {
-            std::fs::remove_file(self.dir.path().join(name)).unwrap();
-        }
-        keygen(&self.dir.path().join("host"), "");
-        self.child = Self::spawn(self.dir.path(), self.port);
-    }
-
-    fn hosts(&self) -> HostKeyStore {
-        HostKeyStore::new(self.dir.path().join("known_hosts"))
-    }
-
-    fn target(&self, key: &str) -> Target {
-        Target {
-            host: "127.0.0.1".into(),
-            port: self.port,
-            user: std::env::var("USER").unwrap(),
-            auth: AuthMethod::KeyFile(self.dir.path().join(key)),
-            secret: None,
-            proxy: None,
-        }
-    }
-
-    async fn session(&self) -> Session {
-        log_in(self.target("client"), self.hosts(), Answers::trusting(&[])).await.0.unwrap()
-    }
-}
-
-struct Answers {
-    trust: bool,
-    secrets: Vec<&'static str>,
-}
-
-impl Answers {
-    fn trusting(secrets: &[&'static str]) -> Self {
-        Self { trust: true, secrets: secrets.to_vec() }
-    }
-}
-
-/// Connects while answering prompts. Returns the prompts in order.
-async fn log_in(
-    target: Target,
-    hosts: HostKeyStore,
-    answers: Answers,
-) -> (Result<Session, ConnectError>, Vec<String>) {
-    let (sender, mut prompts) = mpsc::unbounded();
-    let connecting = tokio::spawn(connect(target, hosts, sender));
-    let mut secrets = answers.secrets.into_iter();
-    let mut seen = Vec::new();
-    while let Some(prompt) = prompts.next().await {
-        match prompt {
-            Prompt::HostKey(prompt) => {
-                assert!(prompt.fingerprint.starts_with("SHA256:"));
-                seen.push("host key".to_owned());
-                let _ = prompt.reply.send(answers.trust);
-            }
-            Prompt::Secret(prompt) => {
-                seen.push(format!("{:?} retry={}", prompt.kind, prompt.retry));
-                if let Some(secret) = secrets.next() {
-                    let _ = prompt.reply.send(Secret::new(secret));
-                }
-            }
-        }
-    }
-    (connecting.await.unwrap(), seen)
-}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_host_key_is_confirmed_once_and_a_new_one_is_blocked() {
@@ -317,6 +170,7 @@ async fn the_shell_follows_input_and_resizes_and_reports_its_exit() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(target_os = "linux", ignore = "the server is this computer, which has it")]
 async fn a_server_without_proc_says_so() {
     let sshd = Sshd::start();
     let mut updates = sshd.session().await.watch_vitals().await.unwrap();
@@ -325,6 +179,7 @@ async fn a_server_without_proc_says_so() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(target_os = "linux", ignore = "the server is this computer, which has it")]
 async fn a_server_without_ss_says_so_and_closes() {
     let sshd = Sshd::start();
     let mut updates = sshd.session().await.watch_ports().await.unwrap();
@@ -335,6 +190,7 @@ async fn a_server_without_ss_says_so_and_closes() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(target_os = "linux", ignore = "the server is this computer, which has it")]
 async fn processes_need_proc() {
     let sshd = Sshd::start();
     let session = sshd.session().await;
@@ -346,6 +202,29 @@ async fn processes_need_proc() {
     let process = ProcessId { pid: std::process::id(), name: "ssh".into() };
     let ended = session.end_process(&process, Signal::Terminate).await;
     assert!(matches!(ended, Err(EndError::Gone)), "{ended:?}");
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_linux_server_shows_its_vitals_ports_and_processes() {
+    let sshd = Sshd::start();
+    let session = sshd.session().await;
+    let patience = Duration::from_secs(20);
+
+    let mut vitals = session.watch_vitals().await.unwrap();
+    let update = tokio::time::timeout(patience, vitals.recv()).await.unwrap();
+    let Some(VitalsUpdate::Vitals(vitals)) = update else { panic!("{update:?}") };
+    assert!(vitals.cores > 0 && vitals.memory.used > 0 && !vitals.disks.is_empty());
+
+    let mut ports = session.watch_ports().await.unwrap();
+    let update = tokio::time::timeout(patience, ports.recv()).await.unwrap();
+    let Some(Update::Rows(ports)) = update else { panic!("{update:?}") };
+    assert!(ports.iter().any(|port| port.port == sshd.port), "{ports:?}");
+
+    let mut processes = session.watch_processes().await.unwrap();
+    let update = tokio::time::timeout(patience, processes.recv()).await.unwrap();
+    let Some(Update::Rows(processes)) = update else { panic!("{update:?}") };
+    assert!(processes.iter().any(|row| row.process.pid == sshd.child.id()));
 }
 
 fn remote(path: &Path) -> RemotePath {
@@ -617,7 +496,7 @@ async fn listing_names_the_owners() {
     std::fs::create_dir(root.path().join("folder")).unwrap();
     std::os::unix::fs::symlink("nowhere", root.path().join("link")).unwrap();
     let expected = Command::new("stat")
-        .args(["-f", "%Su/%Sg"])
+        .args(if cfg!(target_os = "linux") { ["-c", "%U/%G"] } else { ["-f", "%Su/%Sg"] })
         .arg(root.path().join("file"))
         .output()
         .unwrap();

@@ -382,6 +382,10 @@ impl Workspace {
                 )
         });
         TitleBar::new()
+            // Linux only, where its button would close the window without asking.
+            .on_close_window(cx.listener(|this, _, window, cx| {
+                this.leave_all(window, cx, |_, cx| cx.quit());
+            }))
             .child(
                 h_flex()
                     .h_full()

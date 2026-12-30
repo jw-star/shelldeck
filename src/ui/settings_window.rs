@@ -22,7 +22,7 @@ use super::{caption, cut_name::cut_name, dp, notify_error, scaled};
 use crate::{
     files::downloads_dir,
     preferences::{
-        self, Current, CursorShape, DEFAULT_FONT, InterfaceSize, LineSpacing, Preferences,
+        self, Current, CursorShape, InterfaceSize, LineSpacing, Preferences,
     },
     updates::Updates,
 };
@@ -169,7 +169,7 @@ impl SettingsView {
     }
 
     fn render_font(&self, cx: &App) -> impl IntoElement + use<> {
-        let chosen = preferences::font(cx).clone();
+        let (chosen, default) = (preferences::font(cx).clone(), preferences::default_font(cx).clone());
         let fonts = self.fonts.clone();
         let height = scaled(FONT_MENU_HEIGHT, cx);
         Button::new("font")
@@ -182,14 +182,15 @@ impl SettingsView {
                 let fonts = fonts.iter().flatten().cloned();
                 fonts.fold(menu.scrollable(true).max_h(height), |menu, name| {
                     let (shown, picked) = (name.clone(), name.clone());
+                    let is_default = name == default;
                     let item = PopupMenuItem::element(move |_, cx| {
                         h_flex()
                             .gap_2()
                             .child(div().font_family(shown.clone()).child(shown.clone()))
-                            .when(shown == DEFAULT_FONT, |row| row.child(caption("默认", cx)))
+                            .when(is_default, |row| row.child(caption("默认", cx)))
                     });
                     menu.item(item.checked(name == chosen).on_click(move |_, window, cx| {
-                        let font = (picked != DEFAULT_FONT).then(|| picked.to_string());
+                        let font = (!is_default).then(|| picked.to_string());
                         change(window, cx, |old| Preferences { font, ..old });
                     }))
                 })
