@@ -100,6 +100,7 @@ mod tests {
             user: "root".into(),
             key_file: None,
             proxy: None,
+            note: String::new(),
         }
     }
 

@@ -4,6 +4,9 @@ use std::borrow::Cow;
 
 use gpui_kit::{AssetSource, SharedString, assets::Assets};
 
+// The library brings only those its own components use.
+gpui_kit::assets::icon_assets!(MoreIcons, [FolderPlus, KeyRound, Pencil, Waypoints]);
+
 pub const MARK: &str = "shelldeck/mark.svg";
 pub const DISCONNECTED: &str = "shelldeck/disconnected.svg";
 pub const DOWNLOAD: &str = "shelldeck/download.svg";
@@ -26,7 +29,12 @@ impl AssetSource for AppAssets {
             SCROLL_START => include_bytes!("../assets/scroll-start.svg"),
             SCROLL_END => include_bytes!("../assets/scroll-end.svg"),
             TRANSFER => include_bytes!("../assets/transfer.svg"),
-            _ => return Assets.load(path),
+            _ => {
+                return match MoreIcons.load(path)? {
+                    Some(icon) => Ok(Some(icon)),
+                    None => Assets.load(path),
+                };
+            }
         };
         Ok(Some(Cow::Borrowed(ours)))
     }

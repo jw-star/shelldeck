@@ -39,6 +39,7 @@ jobs:
       - name: Test the keyring
         env:
           SHELLDECK_KEYCHAIN_SERVICE: ShellDeckTest
+          SHELLDECK_DATA_DIR: ${{ runner.temp }}/shelldeck
         run: |
           dbus-run-session -- bash -ec '
             echo -n test | gnome-keyring-daemon --unlock --components=secrets

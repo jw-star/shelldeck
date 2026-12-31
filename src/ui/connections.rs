@@ -1,43 +1,48 @@
 //! The connection manager: groups, saved connections, double-click to connect.
 
+mod backup;
 mod keys;
+mod note;
 mod recent;
+mod row;
 
 use std::{cell::Cell, collections::HashSet, net::IpAddr, rc::Rc};
 
 use gpui_kit::{
-    App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, KeyBinding, Render, ScrollHandle, SharedString,
+    App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, KeyBinding, Render, ScrollHandle,
     Subscription, Task, Window, actions,
+    assets::IconName as AllIcons,
     component::{
-        ActiveTheme as _, ElementExt as _, Icon, IconName, Sizable as _, WindowExt as _,
+        ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariant, ButtonVariants as _},
         dialog::DialogButtonProps,
         h_flex,
         input::{Input, InputEvent, InputState, MoveDown, MoveUp},
-        menu::{ContextMenuExt as _, PopupMenuItem},
         scroll::ScrollableElement as _,
         v_flex,
     },
-    div, prelude::*, svg,
+    div, prelude::*,
 };
 
 use recent::Recent;
+use row::UNGROUPED;
 
 use super::{
-    caption, dp,
+    caption, dp, scaled,
     editor::{self, SecretChange},
     notify_error,
     vitals::COPIED_MARK,
 };
 use crate::{
-    assets, files::data_dir, recent::RecentStore, secrets,
-    shortcuts::{self, SECRET_STORE},
+    files::data_dir, recent::RecentStore, secrets,
+    shortcuts,
     ssh,
     store::{Book, Profile, Store, new_id},
 };
 
 const KEY_CONTEXT: &str = "Connections";
-const UNGROUPED: &str = "未分组";
+/// Below this, the page has room for two cards in a row, not four.
+const NARROW: f32 = 820.;
 
 actions!(connections, [NewConnection]);
 
@@ -76,7 +81,7 @@ impl Focusable for ConnectionsView {
 
 impl ConnectionsView {
     pub fn new(store: Store, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("搜索名称、主机或用户（↑↓ 选择，回车连接）"));
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("搜索名称、地址或备注（↑↓ 选择，回车连接）"));
         let filter_events = cx.subscribe_in(&filter, window, |this, _, event, _, cx| match event {
             InputEvent::PressEnter { .. } => this.connect_chosen(cx),
             _ => cx.notify(),
@@ -175,7 +180,7 @@ impl ConnectionsView {
             let (view, id) = (view.clone(), profile.id.clone());
             dialog
                 .title(format!("删除连接“{}”？", profile.title()))
-                .description(format!("保存在{SECRET_STORE}里的密码也会一起删除。"))
+                .description("保存的密码也会一起删除。")
                 .button_props(
                     DialogButtonProps::default()
                         .ok_text("删除")
@@ -233,155 +238,38 @@ impl ConnectionsView {
         });
     }
 
-    fn render_group(&self, group: &str, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let needle = self.needle(cx);
-        let filtering = !needle.is_empty();
-        let profiles: Vec<&Profile> =
-            self.book.in_group(group).filter(|profile| matches(profile, &needle)).collect();
-        if profiles.is_empty() && (filtering || group.is_empty()) {
-            return None;
-        }
-        let collapsed = !filtering && self.collapsed.contains(group);
-        let name = if group.is_empty() { UNGROUPED } else { group };
-        let count = profiles.len();
-        let rows: Vec<_> = if collapsed {
-            Vec::new()
-        } else {
-            profiles.into_iter().map(|profile| self.render_profile(profile, cx)).collect()
-        };
-        let toggled = group.to_owned();
-        let chevron = if collapsed { IconName::ChevronRight } else { IconName::ChevronDown };
-        let header = h_flex()
-            .id(SharedString::from(format!("group-{group}")))
-            .h(dp(28.))
-            .gap_1()
-            .cursor_pointer()
-            .text_color(cx.theme().muted_foreground)
-            .hover(|style| style.text_color(cx.theme().foreground))
-            .child(Icon::new(chevron).xsmall())
-            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(name.to_owned()))
-            .child(caption(count.to_string(), cx).ml_1())
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if !this.collapsed.remove(&toggled) {
-                    this.collapsed.insert(toggled.clone());
-                }
-                cx.notify();
-            }));
-        let (view, group) = (cx.entity(), group.to_owned());
-        let header = header.context_menu(move |menu, _, _| {
-            let add = (view.clone(), group.clone());
-            let menu = menu.item(PopupMenuItem::new("在此新建连接…").on_click(move |_, window, cx| {
-                add.0.update(cx, |this, cx| this.edit(None, add.1.clone(), window, cx));
-            }));
-            if group.is_empty() {
-                return menu;
-            }
-            let (rename, remove) = ((view.clone(), group.clone()), (view.clone(), group.clone()));
-            menu.item(PopupMenuItem::new("重命名分组…").on_click(move |_, window, cx| {
-                rename.0.update(cx, |this, cx| this.ask_group(Some(rename.1.clone()), window, cx));
+    /// Finding a connection and adding one, in one line.
+    fn render_bar(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let search = div()
+            .flex_1()
+            .min_w_0()
+            // Before the field, which would move its caret.
+            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
+                cx.stop_propagation();
+                this.move_selection(false, cx);
             }))
-            .item(PopupMenuItem::new("解散分组").on_click(move |_, window, cx| {
-                remove.0.update(cx, |this, cx| {
-                    this.save(this.book.without_group(&remove.1), window, cx);
-                });
+            .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
+                cx.stop_propagation();
+                this.move_selection(true, cx);
             }))
-        });
-        Some(v_flex().child(header).children(rows))
-    }
-
-    fn render_profile(&self, profile: &Profile, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let selected = self.selected.as_deref() == Some(&profile.id);
-        let muted = cx.theme().muted_foreground;
-        let is_copied = self.copied.as_ref().is_some_and(|(id, _)| *id == profile.id);
-        let copy_label = copy_label(&profile.host);
-        let (clicked, edited, copied, menu_profile) =
-            (profile.clone(), profile.clone(), profile.clone(), profile.clone());
-        let view = cx.entity();
+            .child(Input::new(&self.filter).prefix(Icon::new(IconName::Search).small()).cleanable(true));
         h_flex()
-            .id(SharedString::from(format!("profile-{}", profile.id)))
-            .group("profile")
-            .h(dp(40.))
-            .ml(dp(8.))
-            .px_3()
-            .gap_3()
-            .rounded(cx.theme().radius)
-            .cursor_pointer()
-            .when(selected, |row| {
-                let reveal = self.reveal_row();
-                row.bg(cx.theme().selection).on_prepaint(move |bounds, window, _| reveal(bounds, window))
-            })
-            .when(!selected, |row| row.hover(|style| style.bg(cx.theme().list_hover)))
-            .child(Icon::new(IconName::SquareTerminal).small().text_color(muted))
-            .child(div().w(dp(200.)).truncate().child(profile.title().to_owned()))
+            .gap_2()
+            .child(search)
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(dp(12.))
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .text_color(muted)
-                    .child(address(profile)),
+                Button::new("new-connection")
+                    .primary()
+                    .icon(IconName::Plus)
+                    .label("新建连接")
+                    .on_click(cx.listener(|this, _, window, cx| this.edit(None, String::new(), window, cx))),
             )
-            .child(caption(if profile.key_file.is_some() { "私钥" } else { "密码" }, cx))
             .child(
-                h_flex()
-                    .gap_1()
-                    // The check mark stays when the mouse moves on.
-                    .when(!is_copied, |buttons| {
-                        buttons.invisible().group_hover("profile", |style| style.visible())
-                    })
-                    .child(
-                        Button::new(SharedString::from(format!("copy-{}", profile.id)))
-                            .ghost()
-                            .xsmall()
-                            .icon(if is_copied { IconName::Check } else { IconName::Copy })
-                            .tooltip(if is_copied { "已复制" } else { copy_label })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.copy_host(copied.clone(), cx);
-                            })),
-                    )
-                    .child(
-                        Button::new(SharedString::from(format!("edit-{}", profile.id)))
-                            .ghost()
-                            .xsmall()
-                            .label("编辑")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.edit(Some(edited.clone()), String::new(), window, cx);
-                            })),
-                    ),
+                Button::new("new-group")
+                    .icon(Icon::new(AllIcons::FolderPlus))
+                    .label("新建分组")
+                    .on_click(cx.listener(|this, _, window, cx| this.ask_group(None, window, cx))),
             )
-            .on_click(cx.listener(move |this, event: &gpui_kit::ClickEvent, _, cx| {
-                this.selected = Some(clicked.id.clone());
-                if event.click_count() == 2 {
-                    cx.emit(ConnectionsEvent::Connect(clicked.clone()));
-                }
-                cx.notify();
-            }))
-            .context_menu(move |menu, _, _| {
-                let item = |label: &'static str, run: fn(&mut Self, Profile, &mut Window, &mut Context<Self>)| {
-                    let (view, profile) = (view.clone(), menu_profile.clone());
-                    PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                        view.update(cx, |this, cx| run(this, profile.clone(), window, cx));
-                    })
-                };
-                menu.item(item("连接", |_, profile, _, cx| cx.emit(ConnectionsEvent::Connect(profile))))
-                    .item(item(copy_label, |this, profile, _, cx| this.copy_host(profile, cx)))
-                    .item(item("编辑…", |this, profile, window, cx| {
-                        this.edit(Some(profile), String::new(), window, cx);
-                    }))
-                    .item(item("复制一份", |this, profile, window, cx| {
-                        this.duplicate(&profile, window, cx);
-                    }))
-                    .item(item("清除已保存的密码", |_, profile, window, cx| {
-                        store_secret(secrets::proxy_id(&profile.id), SecretChange::Forget, window, cx);
-                        store_secret(profile.id, SecretChange::Forget, window, cx);
-                    }))
-                    .separator()
-                    .item(item("删除…", Self::ask_delete).danger())
-            })
+            .child(self.render_backup_menu(cx))
     }
 
     fn render_empty(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -404,7 +292,7 @@ fn groups(book: &Book) -> Vec<&str> {
 }
 
 fn matches(profile: &Profile, needle: &str) -> bool {
-    [&profile.name, &profile.host, &profile.user, &profile.group]
+    [&profile.name, &profile.host, &profile.user, &profile.group, &profile.note]
         .iter()
         .any(|text| text.to_lowercase().contains(needle))
 }
@@ -418,7 +306,8 @@ fn copy_label(host: &str) -> &'static str {
     if host.parse::<IpAddr>().is_ok() { "复制 IP" } else { "复制域名" }
 }
 
-/// The keychain can block on a system prompt, so it is used off the main thread.
+/// Off the main thread: this may delete an old password from the keychain, too,
+/// which can block on a system prompt.
 pub fn store_secret(id: String, change: SecretChange, window: &mut Window, cx: &mut App) {
     let work = move || match change {
         SecretChange::Keep => Ok(()),
@@ -429,9 +318,9 @@ pub fn store_secret(id: String, change: SecretChange, window: &mut Window, cx: &
     window
         .spawn(cx, async move |cx| {
             if let Ok(Ok(Err(error))) = done.await {
-                // The window may have closed while the keychain was asking.
+                // The window may have closed in the meantime.
                 let _ = cx.update(|window, cx| {
-                    notify_error(format!("无法更新{SECRET_STORE}：{}", secrets::reason(&error)), window, cx);
+                    notify_error(format!("无法更新保存的密码：{error}"), window, cx);
                 });
             }
         })
@@ -439,54 +328,22 @@ pub fn store_secret(id: String, change: SecretChange, window: &mut Window, cx: &
 }
 
 impl Render for ConnectionsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let groups: Vec<_> =
             groups(&self.book).into_iter().filter_map(|group| self.render_group(group, cx)).collect();
         let is_empty = groups.is_empty();
+        let is_narrow = window.viewport_size().width < scaled(NARROW, cx);
         // A search looks through all of them already.
         let is_filtering = !self.filter.read(cx).value().trim().is_empty();
-        let recent = if is_filtering { None } else { self.render_recent(cx) };
+        let recent = if is_filtering { None } else { self.render_recent(is_narrow, cx) };
         let content = v_flex()
             .w_full()
-            .max_w(dp(760.))
+            .max_w(dp(960.))
             .mx_auto()
             .px_6()
-            .pt(dp(44.))
-            .pb_6()
+            .py_6()
             .gap_4()
-            .child(
-                h_flex()
-                    .gap_3()
-                    .items_end()
-                    .child(svg().path(assets::MARK).size(dp(34.)).text_color(cx.theme().ring))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(dp(26.))
-                            .line_height(dp(32.))
-                            .font_weight(FontWeight::LIGHT)
-                            .child("连接"),
-                    )
-                    .child(Button::new("new-group").label("新建分组").on_click(cx.listener(
-                        |this, _, window, cx| this.ask_group(None, window, cx),
-                    )))
-                    .child(Button::new("new-connection").primary().label("新建连接").on_click(
-                        cx.listener(|this, _, window, cx| this.edit(None, String::new(), window, cx)),
-                    )),
-            )
-            .child(
-                div()
-                    // Before the field, which would move its caret.
-                    .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
-                        cx.stop_propagation();
-                        this.move_selection(false, cx);
-                    }))
-                    .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
-                        cx.stop_propagation();
-                        this.move_selection(true, cx);
-                    }))
-                    .child(Input::new(&self.filter).prefix(Icon::new(IconName::Search).small()).cleanable(true)),
-            )
+            .child(self.render_bar(cx))
             .children(self.damaged.as_ref().map(|error| {
                 div().text_sm().text_color(cx.theme().danger).child(format!(
                     "连接配置文件无法读取（{error}）。修复或移走它之前，不会写入任何改动。"

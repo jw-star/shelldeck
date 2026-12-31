@@ -33,7 +33,7 @@ use crate::{
     files::data_dir,
     folders::FolderStore,
     secrets,
-    shortcuts::{self, SECRET_STORE},
+    shortcuts,
     ssh::{
         self, AuthMethod, ConnectError, HostKeyPrompt, Prompt, SecretPrompt, Session, ShellOutput,
         Target,
@@ -92,9 +92,9 @@ pub struct SessionView {
     details: Option<OpenDetails>,
     previews: Vec<OpenPreview>,
     phase: Phase,
-    /// Save the secret to the keychain once it has worked.
+    /// Save the secret once it has worked.
     remember: bool,
-    /// The keychain had a secret for this connection attempt.
+    /// There was a saved secret for this connection attempt.
     had_saved_secret: bool,
     connecting: Option<Task<()>>,
     /// Looks out for a network that has stopped answering.
@@ -545,7 +545,7 @@ impl SessionView {
                 .when(self.profile.is_some(), |card| {
                     card.child(
                         Checkbox::new("remember-secret")
-                            .label(format!("记住，保存到{SECRET_STORE}"))
+                            .label("记住密码")
                             .checked(self.remember)
                             .on_change(cx.listener(|this, checked: &bool, _, cx| {
                                 this.remember = *checked;
@@ -672,13 +672,14 @@ impl Render for SessionView {
     }
 }
 
-/// The keychain may show a system prompt, so it must not block the main thread.
+/// An old password may still be in the keychain, which can show a prompt. That
+/// must not block the main thread.
 async fn load_secret(id: String) -> Result<Option<Secret>, String> {
     let loaded = ssh::run(async move { tokio::task::spawn_blocking(move || secrets::load(&id)).await });
     match loaded.await {
         Ok(Ok(Ok(secret))) => Ok(secret),
-        Ok(Ok(Err(error))) => Err(format!("无法读取{SECRET_STORE}：{}", secrets::reason(&error))),
-        _ => Err(format!("无法读取{SECRET_STORE}")),
+        Ok(Ok(Err(error))) => Err(format!("无法读取保存的密码：{error}")),
+        _ => Err("无法读取保存的密码".into()),
     }
 }
 

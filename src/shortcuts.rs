@@ -5,13 +5,6 @@
 
 const IS_MAC: bool = cfg!(target_os = "macos");
 
-pub const SECRET_STORE: &str = if IS_MAC {
-    "系统钥匙串"
-} else if cfg!(windows) {
-    "Windows 凭据管理器"
-} else {
-    "系统密钥环"
-};
 pub const REVEAL_FILE: &str = if IS_MAC {
     "在访达中显示"
 } else if cfg!(windows) {

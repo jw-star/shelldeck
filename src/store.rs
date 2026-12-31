@@ -31,6 +31,9 @@ pub struct Profile {
     pub key_file: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy: Option<ProxyServer>,
+    /// Whatever the user wants to remember about it, in any number of lines.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
 }
 
 impl Profile {
@@ -38,7 +41,13 @@ impl Profile {
         if self.name.is_empty() { &self.host } else { &self.name }
     }
 
-    /// Without passwords; those come from the keychain.
+    /// Whether a saved password for one of them may be used for the other.
+    pub fn has_same_login(&self, other: &Self) -> bool {
+        (&self.host, self.port, &self.user, &self.key_file)
+            == (&other.host, other.port, &other.user, &other.key_file)
+    }
+
+    /// Without passwords; those come from `secrets`.
     pub fn target(&self) -> Target {
         Target {
             host: self.host.clone(),
@@ -156,6 +165,7 @@ mod tests {
             user: "root".into(),
             key_file: None,
             proxy: None,
+            note: String::new(),
         }
     }
 
@@ -179,7 +189,7 @@ mod tests {
     fn connections_saved_before_proxies_existed_still_load() {
         let saved = r#"{"profiles":[{"id":"a","name":"","host":"h","port":22,"user":"u"}]}"#;
         let book: Book = serde_json::from_str(saved).unwrap();
-        assert_eq!(book.profiles[0].proxy, None);
+        assert_eq!((&book.profiles[0].proxy, book.profiles[0].note.as_str()), (&None, ""));
     }
 
     #[test]
@@ -194,6 +204,15 @@ mod tests {
         let text = serde_json::to_string(&profile).unwrap();
         assert!(text.contains(r#""kind":"socks5""#), "{text}");
         assert_eq!(serde_json::from_str::<Profile>(&text).unwrap(), profile);
+    }
+
+    #[test]
+    fn a_note_keeps_its_lines_and_is_left_out_when_empty() {
+        let profile = Profile { note: "数据库在 /data\n重启前先通知".into(), ..profile("a", "") };
+        let text = serde_json::to_string(&profile).unwrap();
+        assert_eq!(serde_json::from_str::<Profile>(&text).unwrap(), profile);
+        let plain = serde_json::to_string(&Profile { note: String::new(), ..profile }).unwrap();
+        assert!(!plain.contains("note"), "{plain}");
     }
 
     #[test]

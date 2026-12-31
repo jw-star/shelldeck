@@ -62,7 +62,8 @@ struct Chosen {
 
 impl Global for Chosen {}
 
-fn find(id: &str) -> Option<&'static Look> {
+/// By its id, as it is saved.
+pub fn find(id: &str) -> Option<&'static Look> {
     LOOKS.iter().find(|look| look.id == id)
 }
 

@@ -21,7 +21,15 @@ use crate::{
 
 /// One row of cards in a window of the usual size.
 const MAX_CARDS: usize = 4;
-const CARD_WIDTH: f32 = 172.;
+
+/// Three fill the row. One or two do not become wider than that.
+fn columns(cards: usize, is_narrow: bool) -> u16 {
+    match (cards, is_narrow) {
+        (0..=3, _) => 3,
+        (_, true) => 2,
+        (_, false) => 4,
+    }
+}
 
 pub(super) struct Recent {
     store: RecentStore,
@@ -70,7 +78,7 @@ impl ConnectionsView {
         cx.notify();
     }
 
-    pub(super) fn render_recent(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+    pub(super) fn render_recent(&self, is_narrow: bool, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let (cards, error) = match &self.recent.visits {
             Ok(visits) => (select(visits, &self.book), None),
             Err(error) => (Vec::new(), Some(format!("最近连接无法读取（{error}），清空后可以重新记录"))),
@@ -78,6 +86,7 @@ impl ConnectionsView {
         if cards.is_empty() && error.is_none() {
             return None;
         }
+        let columns = columns(cards.len(), is_narrow);
         let now = now();
         let cards: Vec<_> =
             cards.into_iter().map(|(profile, at)| Self::render_card(profile, at, now, cx)).collect();
@@ -99,7 +108,7 @@ impl ConnectionsView {
                 .gap_1()
                 .child(heading)
                 .children(error.map(|error| caption(error, cx).text_color(cx.theme().danger)))
-                .child(h_flex().flex_wrap().gap_2().children(cards)),
+                .child(div().grid().grid_cols(columns).gap_2().children(cards)),
         )
     }
 
@@ -108,11 +117,11 @@ impl ConnectionsView {
         let (full, clicked) = (address.clone(), profile.clone());
         v_flex()
             .id(SharedString::from(format!("recent-{}", profile.id)))
-            .w(dp(CARD_WIDTH))
+            .min_w_0()
             .px_3()
             .py_2()
             .gap_0p5()
-            .rounded(cx.theme().radius)
+            .rounded(cx.theme().radius_lg)
             .border_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().secondary)
@@ -150,7 +159,14 @@ mod tests {
             user: "root".into(),
             key_file: None,
             proxy: None,
+            note: String::new(),
         }
+    }
+
+    #[test]
+    fn the_cards_fit_the_window() {
+        assert_eq!([1, 3, 4].map(|cards| columns(cards, false)), [3, 3, 4]);
+        assert_eq!([1, 3, 4].map(|cards| columns(cards, true)), [3, 3, 2]);
     }
 
     #[test]

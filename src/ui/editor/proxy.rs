@@ -1,4 +1,4 @@
-//! The proxy part of the connection form.
+//! The proxy page of the connection form.
 
 use gpui_kit::{
     AnyElement, App, Context, Entity, Window,
@@ -13,7 +13,6 @@ use gpui_kit::{
 
 use super::{Editor, SecretChange, field, labeled, parse_port};
 use crate::{
-    shortcuts::SECRET_STORE,
     ssh::{
         client::Secret,
         proxy::{ProxyKind, ProxyServer},
@@ -59,6 +58,15 @@ impl ProxyForm {
         }
     }
 
+    /// Says without a click whether one is used.
+    pub(super) fn title(&self) -> &'static str {
+        match self.kind {
+            None => "代理",
+            Some(ProxyKind::Socks5) => "代理（SOCKS5）",
+            Some(ProxyKind::Http) => "代理（HTTP）",
+        }
+    }
+
     pub(super) fn render(&self, cx: &mut Context<Editor>) -> AnyElement {
         let selected = KINDS.iter().position(|kind| *kind == self.kind);
         let choice = RadioGroup::horizontal("proxy-kind")
@@ -73,17 +81,17 @@ impl ProxyForm {
         let row = || h_flex().gap_3().items_start();
         v_flex()
             .gap_3()
-            .child(labeled("代理", choice, cx))
+            .child(labeled("通过代理连接这台服务器", choice, cx))
             .when(self.kind.is_some(), |form| {
                 form.child(
                     row()
-                        .child(labeled("代理地址", Input::new(&self.host), cx).flex_1())
-                        .child(labeled("代理端口", Input::new(&self.port), cx).w(dp(84.))),
+                        .child(labeled("地址", Input::new(&self.host), cx).flex_1())
+                        .child(labeled("端口", Input::new(&self.port), cx).w(dp(84.))),
                 )
                 .child(
-                    row().child(labeled("代理用户名", Input::new(&self.user), cx).flex_1()).child(
+                    row().child(labeled("用户名", Input::new(&self.user), cx).flex_1()).child(
                         labeled(
-                            format!("代理密码（保存到{SECRET_STORE}）"),
+                            "密码",
                             Input::new(&self.password).mask_toggle(),
                             cx,
                         )
