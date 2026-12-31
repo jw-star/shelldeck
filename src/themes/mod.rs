@@ -3,12 +3,13 @@
 mod code;
 mod looks;
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use gpui_kit::{
     App, Global, SharedString, Window, WindowAppearance,
     component::{
         ActiveTheme as _,
+        input::CursorBlink,
         theme::{Theme, ThemeConfig, ThemeMode},
     },
 };
@@ -20,6 +21,10 @@ use crate::{
     settings::{Settings, SettingsStore},
     term::palette::Palette,
 };
+
+/// After this long without typing the caret stays on. Each blink draws the whole
+/// window, for which the system would keep some 40 MB at hand.
+const CARET_BLINKS_FOR: Duration = Duration::from_secs(5);
 
 /// Colors of everything but the terminal.
 #[derive(Clone, Debug)]
@@ -73,6 +78,8 @@ pub fn init(store: SettingsStore, cx: &mut App) {
     let settings = store.load().unwrap_or_default();
     let look = settings.theme.as_deref().and_then(find);
     cx.set_global(Chosen { store, look });
+    // Stays when the look changes.
+    Theme::global_mut(cx).cursor_blink = CursorBlink::default().with_idle_timeout(CARET_BLINKS_FOR);
     let appearance = cx.window_appearance();
     apply(appearance, cx);
 }
@@ -195,4 +202,47 @@ fn config(look: &Look, mode: ThemeMode) -> ThemeConfig {
     // Tests cover every look; without it, code shows in the library's colors.
     config.highlight = code::style(look).ok();
     config
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+    use gpui_kit::{TestAppContext, component::input::InputState};
+
+    fn start(cx: &mut App) {
+        gpui_kit::init(cx);
+        let folder = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(folder.path().join("settings.json"));
+        preferences::init(store.clone(), cx);
+        init(store, cx);
+        // As after a change in the settings.
+        refresh(cx);
+    }
+
+    #[gpui_kit::test]
+    fn the_caret_rests_until_the_next_key(cx: &mut TestAppContext) {
+        cx.update(start);
+        let window = cx.add_window(InputState::new);
+        let input = window.root(cx).unwrap();
+        let blinks = Rc::new(Cell::new(0));
+        let count = blinks.clone();
+        let _observer = cx.update(|cx| cx.observe(&input, move |_, _| count.set(count.get() + 1)));
+        let blinks_in = |cx: &mut TestAppContext, time| {
+            cx.run_until_parked();
+            blinks.set(0);
+            cx.executor().advance_clock(time);
+            cx.run_until_parked();
+            blinks.get()
+        };
+        let second = Duration::from_secs(1);
+
+        window.update(cx, |input, window, cx| input.focus(window, cx)).unwrap();
+        assert!(blinks_in(cx, second) > 0);
+        blinks_in(cx, CARET_BLINKS_FOR);
+        assert_eq!(blinks_in(cx, 10 * second), 0);
+        window.update(cx, |input, window, cx| input.insert("a", window, cx)).unwrap();
+        assert!(blinks_in(cx, second) > 0);
+    }
 }
