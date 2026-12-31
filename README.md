@@ -6,7 +6,7 @@ macOS、Windows 和 Linux 上的 SSH 客户端：终端、文件和服务器监�
 
 ![六种主题：ShellDeck 日、Catppuccin Latte、Nord、Dracula、Gruvbox、Tokyo Night](docs/themes.png)
 
-![ShellDeck 演示：连接服务器、查看日志、搜索历史命令、查看端口、结束进程、文件区跟随终端目录、按大小排序、下载文件](docs/demo.gif)
+![ShellDeck 演示：从首页连接服务器、查看日志、搜索历史命令、查看端口、结束进程、文件区跟随终端目录、按大小排序、下载文件、勾选要导出的连接](docs/demo.gif)
 
 ## 功能
 
