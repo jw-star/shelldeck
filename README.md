@@ -117,6 +117,8 @@ scripts/dmg.sh x86_64    # Intel 版，先运行 rustup target add x86_64-apple-
 scripts/appimage.sh      # Linux 版，在 Linux 上运行
 ```
 
+发布新版：改 `Cargo.toml` 的版本号，在 `docs/releases/<版本>.md` 写更新内容，提交后推送 `v<版本>` 标签。GitHub Actions 会打包 Windows、Linux 和 Mac Intel 版，各自打完就传到发布页。Apple 芯片版在本地打包，再运行 `scripts/publish.sh v<版本> target/ShellDeck-<版本>-macos-arm64.dmg` 上传。
+
 `src/ssh/` 是连接、SFTP 和监控，`src/term/` 是终端，`src/ui/` 是界面，`src/themes/` 是配色。
 
 ## 许可证

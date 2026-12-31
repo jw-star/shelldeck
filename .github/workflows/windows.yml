@@ -56,3 +56,12 @@ jobs:
           name: ShellDeck-windows
           path: target/windows/ShellDeck.exe
           if-no-files-found: error
+
+  publish:
+    needs: [check, build]
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      artifact: ShellDeck-windows
